@@ -1,0 +1,34 @@
+@startuml
+skinparam defaultFontName "Noto Sans CJK SC"
+hide footbox
+autonumber
+title 档口菜品改价顺序图 · 依据 SRS v1.0
+
+actor 维护人员 as Staff
+participant 食见系统 as System
+actor 浏览者 as Viewer
+
+Staff -> System : 选择目标档口菜品，提交新价格（UC-104）
+System -> System : 校验目标档口是否在账号权限范围内
+alt 无权修改目标档口
+  System --> Staff : 返回 403，不保存
+else 有权修改目标档口
+  System -> System : 校验新价格为正数且精度到分
+  alt 价格不合法
+    System --> Staff : 提示价格不合法，不保存
+  else 价格合法且与原价不同
+    System -> System : 更新目标档口菜品价格，\n同时记录时间、原价、新价及操作档口
+    System --> Staff : 改价成功
+    opt 浏览者查看该上架菜品的档口详情（UC-102）
+      Viewer -> System : 查询档口菜品详情
+      System --> Viewer : 返回已生效的新价格
+    end
+  end
+end
+
+note over Staff, System
+  维护人员为档口员工或食堂管理员，须已登录。
+  本图仅展示改价，不涉及供应状态更新。
+  同一菜品在其他档口的价格不变。
+end note
+@enduml

@@ -1,0 +1,34 @@
+@startuml
+!pragma layout smetana
+skinparam defaultFontName "Noto Sans CJK SC"
+skinparam nodesep 50
+skinparam ranksep 60
+title 档口菜品供餐状态图 · 依据 SRS v1.0
+
+state "常规供餐（已上架）" as Regular {
+  state 在售
+  state 售罄
+  state "限时（常规）" as RegularLimited
+
+  在售 -right-> 售罄 : 更新为售罄
+  售罄 -left-> 在售 : 更新为在售
+  在售 -down-> RegularLimited : 设置限时起止
+  售罄 -down-> RegularLimited : 设置限时起止
+  RegularLimited -up-> 售罄 : 限时到期或更新为售罄
+  RegularLimited -up-> 在售 : 更新为在售
+}
+state "限时（试供中）" as Trial
+state 下架
+
+Regular -down-> Trial : 试供开始
+下架 -up-> Trial : 试供开始
+Trial -down-> 下架 : 试供到期或提前结束
+Regular -right-> 下架 : 管理员下架
+下架 -left-> Regular : 管理员普通上架\n或结束试供后确认转正
+
+legend bottom
+  每个档口菜品独立流转，不影响其他档口。
+  试供时长须为 1–14 天，试供结束后保留活动数据及历史排名。
+  图中不规定普通上架或转正后的默认供应状态，未展开试供中手动下架的后续处理。
+endlegend
+@enduml
