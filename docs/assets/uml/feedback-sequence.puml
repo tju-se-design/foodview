@@ -1,0 +1,49 @@
+@startuml
+skinparam defaultFontName "Noto Sans CJK SC"
+hide footbox
+autonumber
+title 评价到反馈关闭顺序图 · 依据 SRS v1.0
+
+actor 评价作者 as Student
+participant 食见系统 as System
+actor 处理人 as Handler
+participant 站内通知 as Inbox
+
+Student -> System : 提交档口菜品的五维评价（UC-201）
+System -> System : 校验登录、评分与同日唯一性；保存评价
+alt 评价不含问题类型
+  System --> Student : 提交成功，不生成问题条目
+else 评价带问题类型
+  System -> System : 建立待受理条目，记录提交时间
+  System --> Student : 提交成功，可在「我的反馈」查看
+
+  group 受理与首次回复（UC-204）
+    Handler -> System : 受理本权限范围内的待受理条目
+    System -> System : 校验权限及状态；锁定给首个受理人并记录受理时间
+    System --> Handler : 受理成功；其他人不能重复受理
+    Handler -> System : 开始处理
+    System -> System : 校验受理人及状态；进入处理中
+    Handler -> System : 提交回复
+    System -> System : 校验受理人、状态与非空回复；置为已回复
+    System -> Inbox : 通知评价作者查看回复
+  end
+
+  opt 作者查看回复（UC-203）
+    Student -> System : 查询本人反馈
+    System --> Student : 返回处理过程及回复，不含内部备注、举报或审核记录
+  end
+  alt 作者确认关闭（回复未关闭）
+    Student -> System : 确认关闭
+    System -> System : 校验作者及状态；置为已关闭
+    System --> Student : 当前状态：已关闭
+  else 回复满 7 天，仍未关闭
+    System -> System : 到期自动置为已关闭
+  end
+end
+
+note over System, Handler
+  处理人是有权限的档口员工或食堂管理员。
+  当日已有评价时转编辑（UC-202a），不新建评价。
+  拒绝和督办分支见 UC-205、UC-206 及 SRS 附录 A。
+end note
+@enduml
