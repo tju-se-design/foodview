@@ -66,7 +66,13 @@
 
 第 2 章给出产品的总体描述：前景、功能总表、用户特征、约束与假设，以及核心领域类图。第 3 章给出具体需求：3.1 功能需求按六个模块组织，每个模块包含需求条目、用例图与用例规约（P0 用例为完整规约表，P1 用例为简表）；3.2 非功能需求（含关键非功能需求用例）；3.3 外部接口需求。附录 A 给出反馈状态机，附录 B 给出评分与问题类型数据字典，附录 C 给出需求与用例追踪表。
 
-图件约定：本文以 PNG 嵌入用例图、类图、状态图和顺序图；PlantUML 源文件位于 `docs/assets/srs/` 和 `docs/assets/uml/`，修改源文件后用 `plantuml -tpng` 重新渲染同名 PNG。类图、供餐状态图和顺序图用于辅助阅读，需求与验收以对应的需求条目和用例规约为准。
+图件约定：本文以 PNG 嵌入用例图、类图、状态图和顺序图，图片位于 `docs/assets/srs/`，PlantUML 源文件位于 `docs/models/`。类图、供餐状态图和顺序图用于辅助阅读，需求与验收以对应的需求条目和用例规约为准。
+
+修改源文件后，在仓库根目录执行以下命令重新生成 PNG（用例图渲染需要 Graphviz）：
+
+```bash
+plantuml --no-error-image -tpng --output-dir "$PWD/docs/assets/srs" 'docs/models/*.puml'
+```
 
 用例图约定：**主参与者**（发起用例的人或组织）画在用例左侧；**次参与者**（用例执行中被依赖的系统级服务）画在右侧。图中 `学生 --|> 访客` 表示学生是访客的特化：登录后的学生可执行访客的全部只读用例。
 
@@ -149,9 +155,9 @@
 
 图区分全校共享的菜品档案与各档口的菜品供应记录，并展示评价、问题条目、投票与试供的归属。状态枚举分别对应[档口菜品供餐状态图](#档口菜品供餐状态图)和[附录 A 的反馈状态机](#附录-a-反馈状态机)。本图不指定数据库结构或代码类。
 
-![核心领域类图](assets/uml/dish-domain.png)
+![核心领域类图](assets/srs/dish-domain.png)
 
-*核心领域类图（源文件：[`assets/uml/dish-domain.puml`](assets/uml/dish-domain.puml)）*
+*核心领域类图（源文件：[`models/dish-domain.puml`](models/dish-domain.puml)）*
 
 ---
 
@@ -165,7 +171,7 @@
 
 ![用例总图](assets/srs/UC-000.png)
 
-*用例总图（源文件：[`assets/srs/uc-000.puml`](assets/srs/uc-000.puml)）*
+*用例总图（源文件：[`models/uc-000.puml`](models/uc-000.puml)）*
 
 > 总图中的连线是**模块级**的：参与者到模块包的连线仅表示该参与者参与该模块内至少一个用例（如访客对菜单共创仅参与 UC-306 查看排名）。精确到每个用例的主/次参与者见各模块图。图中 `学生 --|> 访客` 表示学生是访客的特化；次参与者（微信身份服务、通知服务、对象存储服务）画在右侧，均为系统级依赖，不是人。
 
@@ -173,7 +179,7 @@
 
 ![菜品数字档案用例图](assets/srs/UC-100.png)
 
-*菜品数字档案用例图（源文件：[`assets/srs/uc-100.puml`](assets/srs/uc-100.puml)）*
+*菜品数字档案用例图（源文件：[`models/uc-100.puml`](models/uc-100.puml)）*
 
 **需求条目**
 
@@ -239,23 +245,23 @@ UC-105 维护档口信息与菜品上下架
 
 本图对应 UC-104、UC-105，也涵盖菜单共创中的试供与转正（UC-304、UC-307）。常规限时到期转售罄；试供结束只下架试供所在档口的菜品。
 
-![档口菜品供餐状态图](assets/uml/stall-supply-state.png)
+![档口菜品供餐状态图](assets/srs/stall-supply-state.png)
 
-*档口菜品供餐状态图（源文件：[`assets/uml/stall-supply-state.puml`](assets/uml/stall-supply-state.puml)）*
+*档口菜品供餐状态图（源文件：[`models/stall-supply-state.puml`](models/stall-supply-state.puml)）*
 
 ##### 档口菜品改价顺序图
 
 本图展示 UC-104 的改价分支：系统校验档口权限和价格，更新目标档口菜品时同时写入价格历史（FR-432），新价格立即反映到档口菜品详情（UC-102）。历史记录的查询见 UC-402。
 
-![档口菜品改价顺序图](assets/uml/price-change-sequence.png)
+![档口菜品改价顺序图](assets/srs/price-change-sequence.png)
 
-*档口菜品改价顺序图（源文件：[`assets/uml/price-change-sequence.puml`](assets/uml/price-change-sequence.puml)）*
+*档口菜品改价顺序图（源文件：[`models/price-change-sequence.puml`](models/price-change-sequence.puml)）*
 
 #### 3.1.2 结构化反馈
 
 ![结构化反馈用例图](assets/srs/UC-200.png)
 
-*结构化反馈用例图（源文件：[`assets/srs/uc-200.puml`](assets/srs/uc-200.puml)）*
+*结构化反馈用例图（源文件：[`models/uc-200.puml`](models/uc-200.puml)）*
 
 **需求条目**
 
@@ -368,15 +374,15 @@ UC-207 举报与内容审核
 
 本图串联 UC-201、UC-203 和 UC-204 的主流程。拒绝与督办见 UC-205 和 UC-206，问题条目的状态流转见[附录 A](#附录-a-反馈状态机)。
 
-![评价到反馈关闭顺序图](assets/uml/feedback-sequence.png)
+![评价到反馈关闭顺序图](assets/srs/feedback-sequence.png)
 
-*评价到反馈关闭顺序图（源文件：[`assets/uml/feedback-sequence.puml`](assets/uml/feedback-sequence.puml)）*
+*评价到反馈关闭顺序图（源文件：[`models/feedback-sequence.puml`](models/feedback-sequence.puml)）*
 
 #### 3.1.3 菜单共创
 
 ![菜单共创用例图](assets/srs/UC-300.png)
 
-*菜单共创用例图（源文件：[`assets/srs/uc-300.puml`](assets/srs/uc-300.puml)）*
+*菜单共创用例图（源文件：[`models/uc-300.puml`](models/uc-300.puml)）*
 
 试供和转正对档口菜品的影响见[档口菜品供餐状态图](#档口菜品供餐状态图)。
 
@@ -471,7 +477,7 @@ UC-307 确认转正
 
 ![食堂与校方数据用例图](assets/srs/UC-400.png)
 
-*食堂与校方数据用例图（源文件：[`assets/srs/uc-400.puml`](assets/srs/uc-400.puml)）*
+*食堂与校方数据用例图（源文件：[`models/uc-400.puml`](models/uc-400.puml)）*
 
 **需求条目**
 
@@ -513,7 +519,7 @@ UC-402 查看价格变更历史
 
 ![访客就餐参考用例图](assets/srs/UC-500.png)
 
-*访客就餐参考用例图（源文件：[`assets/srs/uc-500.puml`](assets/srs/uc-500.puml)）*
+*访客就餐参考用例图（源文件：[`models/uc-500.puml`](models/uc-500.puml)）*
 
 **需求条目**
 
@@ -537,7 +543,7 @@ UC-501 查看食堂概况
 
 ![账号与内容管理用例图](assets/srs/UC-600.png)
 
-*账号与内容管理用例图（源文件：[`assets/srs/uc-600.puml`](assets/srs/uc-600.puml)）*
+*账号与内容管理用例图（源文件：[`models/uc-600.puml`](models/uc-600.puml)）*
 
 **需求条目**
 
@@ -628,7 +634,7 @@ UC-NFR-02 多角色权限隔离与隐私脱敏验证（对应 NFR-505、NFR-506�
 
 ![反馈状态机图](assets/srs/feedback-state.png)
 
-*反馈状态机图（源文件：[`assets/srs/feedback-state.puml`](assets/srs/feedback-state.puml)）*
+*反馈状态机图（源文件：[`models/feedback-state.puml`](models/feedback-state.puml)）*
 
 约束：状态只沿图示方向流转，不允许回退；每次流转记录操作人、时间与说明。评价作者与有权限的内部人员按 FR-512 和 NFR-506 查看处理轨迹。
 
