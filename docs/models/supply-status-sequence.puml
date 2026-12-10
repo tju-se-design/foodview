@@ -1,0 +1,34 @@
+@startuml
+skinparam defaultFontName "Noto Sans CJK SC"
+hide footbox
+autonumber
+title 档口菜品供应状态更新顺序图 · 依据 SRS v1.0
+
+actor "档口员工/食堂管理员" as Staff
+participant 食见系统 as System
+
+Staff -> System : 选择本档口菜品，提交新供应状态（在售/售罄/限时）
+System -> System : 校验内部账号、档口归属与权限
+alt 非本权限档口
+  System --> Staff : 返回 403，不保存
+else 有权限
+  alt 新状态为“限时”
+    System -> System : 校验起止时间必填且起 < 止
+    alt 起止时间非法
+      System --> Staff : 提示并拒绝保存
+    else 起止时间合法
+      System -> System : 保存“限时”状态与起止时间
+      System --> Staff : 更新成功
+    end
+  else 新状态为“在售”或“售罄”
+    System -> System : 保存目标档口菜品的供应状态
+    System --> Staff : 更新成功
+  end
+end
+
+note over System, Staff
+  本图只展示供应状态分支；改价见 price-change-sequence。
+  试供中的“限时（试供中）”由 UC-304 产生，不在本图范围。
+  常规限时到期由系统转为售罄；试供到期按 FR-325 处理。
+end note
+@enduml

@@ -1,0 +1,31 @@
+@startuml
+skinparam defaultFontName "Noto Sans CJK SC"
+hide footbox
+autonumber
+title 档口信息与菜品上下架顺序图 · 依据 SRS v1.0
+
+actor 食堂管理员 as Admin
+participant 食见系统 as System
+
+Admin -> System : 编辑本食堂档口的位置与开放时间
+System -> System : 校验食堂管理员权限与食堂归属
+alt 非本食堂
+  System --> Admin : 返回 403
+else 有权限
+  System -> System : 保存档口信息
+  Admin -> System : 为档口上架菜品（关联已有档案或新建档案）
+  opt 新建档案与已有菜品疑似重复
+    System --> Admin : 提示相近档案，建议关联或确认新建
+    Admin -> System : 选择关联或确认新建
+  end
+  System -> System : 创建或关联档口菜品并上架
+  Admin -> System : 对档口菜品执行下架
+  System -> System : 仅下架目标档口菜品；保留历史评价、价格、试供与未结问题条目
+  System --> Admin : 操作成功
+end
+
+note over System, Admin
+  下架不影响同菜品在其他档口的供应。
+  重复档案由平台运营按 UC-603 合并。
+end note
+@enduml

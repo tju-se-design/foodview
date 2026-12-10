@@ -1,0 +1,33 @@
+@startuml
+skinparam defaultFontName "Noto Sans CJK SC"
+hide footbox
+autonumber
+title 举报与内容审核顺序图 · 依据 SRS v1.0
+
+actor 学生 as Student
+participant 食见系统 as System
+actor 平台运营 as Ops
+actor 评价作者 as Author
+
+Student -> System : 举报某条评价，选择举报类型并可选填说明
+System -> System : 校验登录；记录举报并进入审核队列；不隐藏原评价
+alt 同一评价已有未结举报
+  System -> System : 合并为一条审核任务
+end
+System --> Student : 举报已提交
+
+Ops -> System : 查看被举报评价与举报记录
+Ops -> System : 执行“下架”（填写原因）或“驳回举报”
+alt 下架
+  System -> System : 评价公开状态改为“已下架”；举报审核结果置“已下架”；保留审核记录
+  System -> Author : 提示“内容被移除”
+else 驳回举报
+  System -> System : 举报审核结果置“已驳回”；评价维持公开
+end
+System --> Ops : 审核完成
+
+note over System, Ops
+  审核期间评价维持原公开状态；
+  举报与审核记录不向学生或访客展示。
+end note
+@enduml

@@ -1,6 +1,10 @@
 @startuml
 !pragma layout smetana
 skinparam defaultFontName "Noto Sans CJK SC"
+skinparam nodesep 50
+skinparam ranksep 60
+title 问题条目状态图 · 依据 SRS v1.0
+
 [*] --> 待受理 : 学生提交带问题类型的评价
 待受理 --> 已受理 : 受理并锁定（档口员工/食堂管理员）
 待受理 --> 已拒绝 : 本食堂管理员拒绝（须填理由）
@@ -25,5 +29,14 @@ note right of 已受理
   已受理、处理中均适用：自受理起超过
   72 小时未首次回复（自然时）算处理超时，
   开始处理不重置计时；在看板高亮，可被督办
+end note
+
+note bottom of 已拒绝
+  拒绝须填理由，理由对评价作者可见；
+  进入处理中后不得拒绝。
+end note
+
+note bottom of 已关闭
+  当前版本按终态处理；是否允许重开见 2.6 待补清单。
 end note
 @enduml

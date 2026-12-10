@@ -1,0 +1,27 @@
+@startuml
+skinparam defaultFontName "Noto Sans CJK SC"
+hide footbox
+autonumber
+title 争议菜品记录合并顺序图 · 依据 SRS v1.0
+
+actor 平台运营 as Ops
+participant 食见系统 as System
+
+Ops -> System : 查看疑似重复的菜品档案及关联数据
+alt 判定并非重复
+  Ops -> System : 标记“非重复”
+  System -> System : 不再提示该候选
+else 确认重复
+  Ops -> System : 选择保留档案，执行合并
+  System -> System : 关联档口菜品归并到保留档案
+  System -> System : 想尝票归并，按学生去重（每人每档案至多一票）
+  System -> System : 评价、价格历史与试供活动保留原档口归属
+  System -> System : 被合并档案下线
+  System --> Ops : 合并完成
+end
+
+note over System, Ops
+  历史数据不丢失；
+  被合并档案不再作为独立档案展示。
+end note
+@enduml

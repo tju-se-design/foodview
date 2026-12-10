@@ -1,0 +1,21 @@
+@startuml
+!pragma layout smetana
+skinparam defaultFontName "Noto Sans CJK SC"
+skinparam nodesep 50
+skinparam ranksep 60
+title 新品建议状态图 · 依据 SRS v1.0
+
+[*] --> 待审核 : 学生提交新品建议
+待审核 --> 已通过 : 平台运营通过\n（公开展示并接受投票）
+待审核 --> 已驳回 : 平台运营驳回\n（填写理由，学生可见）
+已驳回 --> [*]
+
+note right of 待审核
+  待审核建议不公开展示。
+end note
+
+note right of 已通过
+  新品建议票独立统计，
+  不转入想尝票或试供排名。
+end note
+@enduml
