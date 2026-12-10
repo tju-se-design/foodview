@@ -64,9 +64,9 @@
 
 ### 1.5 文档概述
 
-第 2 章给出产品的总体描述：前景、功能总表、用户特征、约束与假设，以及核心领域类图。第 3 章给出具体需求：3.1 功能需求按六个模块组织，每个模块包含需求条目、用例图与用例规约（P0 用例为完整规约表，P1 用例为简表）；3.2 非功能需求（含关键非功能需求用例）；3.3 外部接口需求。附录 A 给出反馈状态机，附录 B 给出评分与问题类型数据字典，附录 C 给出需求与用例追踪表。
+第 2 章给出产品的总体描述：前景、功能总表、用户特征、约束与假设，以及核心领域类图。第 3 章给出具体需求：3.1 功能需求按六个模块组织，每个模块包含需求条目、用例图与用例规约（P0 用例为完整规约表，P1 用例为简表），关键用例另附顺序图与状态图；3.2 非功能需求（含关键非功能需求用例）；3.3 外部接口需求。附录 A 给出问题条目状态机，附录 B 给出评分与问题类型数据字典，附录 C 给出需求与用例追踪表，附录 D 给出用例与行为模型索引。
 
-图件约定：本文以 PNG 嵌入用例图、类图、状态图和顺序图，图片位于 `docs/assets/srs/`，PlantUML 源文件位于 `docs/models/`。类图、供餐状态图和顺序图用于辅助阅读，需求与验收以对应的需求条目和用例规约为准。
+图件约定：本文以 PNG 嵌入用例图、类图、状态图和顺序图，图片位于 `docs/assets/srs/`，PlantUML 源文件位于 `docs/models/`。类图、状态图和顺序图用于辅助阅读，需求与验收以对应的需求条目和用例规约为准。
 
 修改源文件后，在仓库根目录执行以下命令重新生成 PNG（用例图渲染需要 Graphviz）：
 
@@ -153,7 +153,7 @@ plantuml --no-error-image -tpng --output-dir "$PWD/docs/assets/srs" 'docs/models
 
 ### 2.8 核心领域类图
 
-图区分全校共享的菜品档案与各档口的菜品供应记录，并展示评价、问题条目、投票与试供的归属。状态枚举分别对应[档口菜品供餐状态图](#档口菜品供餐状态图)和[附录 A 的反馈状态机](#附录-a-反馈状态机)。本图不指定数据库结构或代码类。
+图按账号与权限、菜品与供应、评价与反馈、菜单共创四个领域分组，区分全校共享的菜品档案与各档口的菜品供应记录，并展示账号、会话、通知，以及评价、问题条目、举报、督办、投票与试供的归属。账号分为学生与内部账号，内部账号按角色绑定数据范围；评价图片仅表示 P1 能力，存储方案未定。档口供餐、问题条目、评价公开、新品建议和试供活动的状态分别由对应状态图表达，其中问题条目状态机见[附录 A](#附录-a-问题条目状态机)。本图不指定数据库结构或代码类，属性为领域概念而非表字段；类图不展开操作，需要展开的行为由状态图和顺序图表达。
 
 ![核心领域类图](assets/srs/dish-domain.png)
 
@@ -165,7 +165,7 @@ plantuml --no-error-image -tpng --output-dir "$PWD/docs/assets/srs" 'docs/models
 
 ### 3.1 功能需求
 
-需求条目编号规则：`FR-<模块号><序号>`，用例编号规则：`UC-<模块号><序号>`；需求与用例允许存在一对多或多对一关系，完整映射见附录 C 追踪表。
+需求条目编号规则：`FR-<模块号><序号>`，用例编号规则：`UC-<模块号><序号>`；需求与用例允许存在一对多或多对一关系，完整映射见附录 C 追踪表，用例到行为模型的索引见附录 D。
 
 #### 3.1.0 用例总图
 
@@ -256,6 +256,22 @@ UC-105 维护档口信息与菜品上下架
 ![档口菜品改价顺序图](assets/srs/price-change-sequence.png)
 
 *档口菜品改价顺序图（源文件：[`models/price-change-sequence.puml`](models/price-change-sequence.puml)）*
+
+##### 档口菜品供应状态更新顺序图
+
+本图展示 UC-104 的供应状态分支，补足改价顺序图未覆盖的状态更新：在售、售罄与常规限时均需校验档口权限；限时必须填写合法起止时间。试供中的“限时”由 UC-304 产生，不在本图范围。
+
+![档口菜品供应状态更新顺序图](assets/srs/supply-status-sequence.png)
+
+*档口菜品供应状态更新顺序图（源文件：[`models/supply-status-sequence.puml`](models/supply-status-sequence.puml)）*
+
+##### 档口信息与菜品上下架顺序图
+
+本图展示 UC-105：食堂管理员维护本食堂档口信息，为档口关联已有档案或新建档案后上架，并仅对目标档口菜品执行下架；下架保留历史评价、价格、试供与未结问题条目。
+
+![档口信息与菜品上下架顺序图](assets/srs/dish-listing-sequence.png)
+
+*档口信息与菜品上下架顺序图（源文件：[`models/dish-listing-sequence.puml`](models/dish-listing-sequence.puml)）*
 
 #### 3.1.2 结构化反馈
 
@@ -372,11 +388,51 @@ UC-207 举报与内容审核
 
 ##### 评价到反馈关闭顺序图
 
-本图串联 UC-201、UC-203 和 UC-204 的主流程。拒绝与督办见 UC-205 和 UC-206，问题条目的状态流转见[附录 A](#附录-a-反馈状态机)。
+本图串联 UC-201、UC-203 和 UC-204 的主流程。拒绝、督办与举报审核分别见后续顺序图；问题条目的状态流转见[附录 A](#附录-a-问题条目状态机)。
 
 ![评价到反馈关闭顺序图](assets/srs/feedback-sequence.png)
 
 *评价到反馈关闭顺序图（源文件：[`models/feedback-sequence.puml`](models/feedback-sequence.puml)）*
+
+##### 评价编辑与删除顺序图
+
+本图展示 UC-202a 与 UC-202b：编辑保留已生成的问题条目并允许补充说明；删除按关联条目是否进入处理流程，分别清理或保留处理轨迹。
+
+![评价编辑与删除顺序图](assets/srs/review-edit-delete-sequence.png)
+
+*评价编辑与删除顺序图（源文件：[`models/review-edit-delete-sequence.puml`](models/review-edit-delete-sequence.puml)）*
+
+##### 拒绝反馈顺序图
+
+本图展示 UC-205：食堂管理员可拒绝待受理或已受理条目，须填写理由；该拒绝可越过他人受理锁定，但进入处理中后不得拒绝。
+
+![拒绝反馈顺序图](assets/srs/feedback-reject-sequence.png)
+
+*拒绝反馈顺序图（源文件：[`models/feedback-reject-sequence.puml`](models/feedback-reject-sequence.puml)）*
+
+##### 督办催办顺序图
+
+本图展示 UC-206：校方管理员仅对仍符合 NFR-503 超时条件的条目标记督办，系统记录并通知食堂管理员；督办不改变处理结果。
+
+![督办催办顺序图](assets/srs/feedback-supervise-sequence.png)
+
+*督办催办顺序图（源文件：[`models/feedback-supervise-sequence.puml`](models/feedback-supervise-sequence.puml)）*
+
+##### 举报与内容审核顺序图
+
+本图展示 UC-207：举报不自动隐藏评价，审核期间维持公开；运营下架或驳回后分别更新公开状态与审核记录。
+
+![举报与内容审核顺序图](assets/srs/report-moderation-sequence.png)
+
+*举报与内容审核顺序图（源文件：[`models/report-moderation-sequence.puml`](models/report-moderation-sequence.puml)）*
+
+##### 评价公开状态图
+
+本图对应 FR-217 与 UC-207：评价提交后公开；被举报不自动隐藏，审核期间维持公开；运营下架后停止公开，作者删除则生命周期结束。
+
+![评价公开状态图](assets/srs/review-visibility-state.png)
+
+*评价公开状态图（源文件：[`models/review-visibility-state.puml`](models/review-visibility-state.puml)）*
 
 #### 3.1.3 菜单共创
 
@@ -384,7 +440,7 @@ UC-207 举报与内容审核
 
 *菜单共创用例图（源文件：[`models/uc-300.puml`](models/uc-300.puml)）*
 
-试供和转正对档口菜品的影响见[档口菜品供餐状态图](#档口菜品供餐状态图)。
+试供和转正对档口菜品的影响见[档口菜品供餐状态图](#档口菜品供餐状态图)，试供活动的状态流转见[试供活动状态图](#试供活动状态图)。
 
 **需求条目**
 
@@ -472,6 +528,46 @@ UC-307 确认转正
 | 主成功场景 | 1. 管理员在试供记录中查看排名与定向反馈<br>2. 管理员执行"转正"，仅该档口菜品恢复常规供应（在售/售罄由档口日常维护） |
 | 备选流 | 2a. 管理员选择"不转正"或未确认：该档口菜品保持下架，试供数据留存 |
 | 后置条件 | 转正不会改变其他档口的供应状态 |
+
+##### 想尝票投出与撤销顺序图
+
+本图展示 UC-301：按菜品档案计票，学生可撤销，跨档口不重复计票；未登录时引导至 UC-601。
+
+![想尝票投出与撤销顺序图](assets/srs/vote-sequence.png)
+
+*想尝票投出与撤销顺序图（源文件：[`models/vote-sequence.puml`](models/vote-sequence.puml)）*
+
+##### 新品建议提交与审核顺序图
+
+本图展示 UC-302 与 UC-303：建议先进入待审核，运营通过后公开并接受独立投票，驳回须填理由。
+
+![新品建议提交与审核顺序图](assets/srs/suggestion-review-sequence.png)
+
+*新品建议提交与审核顺序图（源文件：[`models/suggestion-review-sequence.puml`](models/suggestion-review-sequence.puml)）*
+
+##### 试供发起、反馈与转正顺序图
+
+本图串联 UC-304、UC-305 与 UC-307：试供发起、定向反馈、结束下架与确认转正。
+
+![试供发起、反馈与转正顺序图](assets/srs/trial-conversion-sequence.png)
+
+*试供发起、反馈与转正顺序图（源文件：[`models/trial-conversion-sequence.puml`](models/trial-conversion-sequence.puml)）*
+
+##### 新品建议状态图
+
+本图对应 FR-322 与 UC-302、UC-303：待审核建议不公开；通过后公开展示并接受新品建议票；驳回后记录理由。
+
+![新品建议状态图](assets/srs/suggestion-state.png)
+
+*新品建议状态图（源文件：[`models/suggestion-state.puml`](models/suggestion-state.puml)）*
+
+##### 试供活动状态图
+
+本图对应 FR-323、FR-325 与 UC-304、UC-307：试供进行中→已结束→已转正；不转正或未确认时保持已结束，数据留存。
+
+![试供活动状态图](assets/srs/trial-state.png)
+
+*试供活动状态图（源文件：[`models/trial-state.puml`](models/trial-state.puml)）*
 
 #### 3.1.4 食堂与校方数据
 
@@ -587,6 +683,30 @@ UC-603 争议菜品记录合并
 | 备选流 | 2a. 判断并非重复：标记"非重复"，不再提示 |
 | 后置条件 | 菜品档案唯一；历史数据不丢失 |
 
+##### 微信授权登录顺序图
+
+本图展示 UC-601：微信授权成功建立会话；用户拒绝授权或微信服务异常时保持访客只读。
+
+![微信授权登录顺序图](assets/srs/login-sequence.png)
+
+*微信授权登录顺序图（源文件：[`models/login-sequence.puml`](models/login-sequence.puml)）*
+
+##### 内部账号分配顺序图
+
+本图展示 UC-602：运营创建账号时校验角色与数据范围，生成初始凭据并支持停用。
+
+![内部账号分配顺序图](assets/srs/internal-account-sequence.png)
+
+*内部账号分配顺序图（源文件：[`models/internal-account-sequence.puml`](models/internal-account-sequence.puml)）*
+
+##### 争议菜品记录合并顺序图
+
+本图展示 UC-603：保留档案归并档口菜品与想尝票，评价、价格历史与试供活动保留原档口归属。
+
+![争议菜品记录合并顺序图](assets/srs/dish-merge-sequence.png)
+
+*争议菜品记录合并顺序图（源文件：[`models/dish-merge-sequence.puml`](models/dish-merge-sequence.puml)）*
+
 ### 3.2 非功能需求
 
 | 编号 | 类别 | 需求 |
@@ -630,11 +750,11 @@ UC-NFR-02 多角色权限隔离与隐私脱敏验证（对应 NFR-505、NFR-506�
 
 ---
 
-## 附录 A 反馈状态机
+## 附录 A 问题条目状态机
 
-![反馈状态机图](assets/srs/feedback-state.png)
+![问题条目状态图](assets/srs/feedback-state.png)
 
-*反馈状态机图（源文件：[`models/feedback-state.puml`](models/feedback-state.puml)）*
+*问题条目状态图（源文件：[`models/feedback-state.puml`](models/feedback-state.puml)）*
 
 约束：状态只沿图示方向流转，不允许回退；每次流转记录操作人、时间与说明。评价作者与有权限的内部人员按 FR-512 和 NFR-506 查看处理轨迹。
 
@@ -696,3 +816,38 @@ UC-NFR-02 多角色权限隔离与隐私脱敏验证（对应 NFR-505、NFR-506�
 | 账号与内容管理 | FR-614 争议菜品合并 | P0 | UC-603 |
 | 非功能需求 | NFR-501、NFR-502 性能与容量 | P0 | UC-NFR-01 |
 | 非功能需求 | NFR-505、NFR-506 安全与隐私 | P0 | UC-NFR-02 |
+
+## 附录 D 用例与行为模型索引
+
+本表补充附录 C 的 FR→UC 映射，给出 UC→顺序图/状态图索引。状态图列列出该用例直接读取或改变的状态机，同一状态机可被多个用例共享。`—` 表示该用例为查询或简单操作，行为由 UC 规约描述，未单独绘制顺序图或状态图；UC-NFR-01/02 为非功能验证用例，不涉及行为模型。
+
+| 模块 | 用例 | 顺序图 | 状态图 |
+| --- | --- | --- | --- |
+| 菜品数字档案 | UC-101 按菜名搜索 | — | — |
+| 菜品数字档案 | UC-102 查看菜品详情 | — | — |
+| 菜品数字档案 | UC-103 跨档口对比 | — | — |
+| 菜品数字档案 | UC-104 更新供应状态与价格 | [改价](models/price-change-sequence.puml)、[供应状态](models/supply-status-sequence.puml) | [档口供餐](models/stall-supply-state.puml) |
+| 菜品数字档案 | UC-105 维护档口信息与菜品上下架 | [上下架](models/dish-listing-sequence.puml) | [档口供餐](models/stall-supply-state.puml) |
+| 结构化反馈 | UC-201 提交五维评价 | [评价闭环](models/feedback-sequence.puml) | [问题条目](models/feedback-state.puml)、[评价公开](models/review-visibility-state.puml) |
+| 结构化反馈 | UC-202a 编辑评价 | [编辑/删除](models/review-edit-delete-sequence.puml) | [问题条目](models/feedback-state.puml) |
+| 结构化反馈 | UC-202b 删除评价 | [编辑/删除](models/review-edit-delete-sequence.puml) | [问题条目](models/feedback-state.puml)、[评价公开](models/review-visibility-state.puml) |
+| 结构化反馈 | UC-203 查看反馈处理状态 | [评价闭环](models/feedback-sequence.puml) | [问题条目](models/feedback-state.puml) |
+| 结构化反馈 | UC-204 受理/处理/回复反馈 | [评价闭环](models/feedback-sequence.puml) | [问题条目](models/feedback-state.puml) |
+| 结构化反馈 | UC-205 拒绝反馈 | [拒绝](models/feedback-reject-sequence.puml) | [问题条目](models/feedback-state.puml) |
+| 结构化反馈 | UC-206 督办催办 | [督办](models/feedback-supervise-sequence.puml) | [问题条目](models/feedback-state.puml) |
+| 结构化反馈 | UC-207 举报与内容审核 | [举报审核](models/report-moderation-sequence.puml) | [评价公开](models/review-visibility-state.puml) |
+| 结构化反馈 | UC-208 附图评价 | — | — |
+| 菜单共创 | UC-301 投想尝票/撤销 | [想尝票](models/vote-sequence.puml) | — |
+| 菜单共创 | UC-302 提交新品建议 | [建议审核](models/suggestion-review-sequence.puml) | [新品建议](models/suggestion-state.puml) |
+| 菜单共创 | UC-303 审核新品建议 | [建议审核](models/suggestion-review-sequence.puml) | [新品建议](models/suggestion-state.puml) |
+| 菜单共创 | UC-304 发起/管理试供 | [试供转正](models/trial-conversion-sequence.puml) | [试供活动](models/trial-state.puml)、[档口供餐](models/stall-supply-state.puml) |
+| 菜单共创 | UC-305 提交试供反馈 | [试供转正](models/trial-conversion-sequence.puml) | [试供活动](models/trial-state.puml) |
+| 菜单共创 | UC-306 查看共创排名 | — | — |
+| 菜单共创 | UC-307 确认转正 | [试供转正](models/trial-conversion-sequence.puml) | [试供活动](models/trial-state.puml)、[档口供餐](models/stall-supply-state.puml) |
+| 食堂与校方数据 | UC-401 查看聚合看板 | — | — |
+| 食堂与校方数据 | UC-402 查看价格变更历史 | — | — |
+| 食堂与校方数据 | UC-403 导出 CSV | — | — |
+| 访客就餐参考 | UC-501 查看食堂概况 | — | — |
+| 账号与内容管理 | UC-601 微信授权登录 | [登录](models/login-sequence.puml) | — |
+| 账号与内容管理 | UC-602 分配内部账号 | [内部账号](models/internal-account-sequence.puml) | — |
+| 账号与内容管理 | UC-603 争议菜品记录合并 | [争议合并](models/dish-merge-sequence.puml) | — |

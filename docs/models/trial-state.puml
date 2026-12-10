@@ -1,0 +1,28 @@
+@startuml
+!pragma layout smetana
+skinparam defaultFontName "Noto Sans CJK SC"
+skinparam nodesep 50
+skinparam ranksep 60
+title 试供活动状态图 · 依据 SRS v1.0
+
+[*] --> 进行中 : 食堂管理员发起试供\n（1–14 天）
+进行中 --> 已结束 : 到期自动结束\n或管理员提前结束
+已结束 --> 已转正 : 管理员确认转正
+已结束 --> [*] : 不转正或未确认
+已转正 --> [*]
+
+note right of 进行中
+  目标档口菜品显示“限时（试供中）”，
+  仅影响该档口，其他档口不变。
+end note
+
+note right of 已结束
+  仅下架试供所在档口菜品；
+  生成排名并保留定向反馈。
+end note
+
+note right of 已转正
+  仅恢复该档口菜品为常规供应；
+  不改变其他档口。
+end note
+@enduml

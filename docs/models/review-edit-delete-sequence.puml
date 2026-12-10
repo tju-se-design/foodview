@@ -1,0 +1,45 @@
+@startuml
+skinparam defaultFontName "Noto Sans CJK SC"
+hide footbox
+autonumber
+title 评价编辑与删除顺序图 · 依据 SRS v1.0
+
+actor 学生 as Student
+participant 食见系统 as System
+
+group 编辑评价（UC-202a）
+  Student -> System : 选择本人评价“编辑”
+  System -> System : 校验作者、评价未下架、五维完整、文字长度
+  alt 他人评价或已下架
+    System --> Student : 返回 403 或拒绝编辑
+  else 校验通过
+    System -> System : 保存修改，标记“已修改”，刷新评分摘要
+    alt 原无问题条目且本次新增问题类型
+      System -> System : 补建“待受理”问题条目
+    else 试图取消已生成条目的问题类型
+      System -> System : 保留既有条目，仅允许补充说明
+    end
+    System --> Student : 保存成功
+  end
+end
+
+group 删除评价（UC-202b）
+  Student -> System : 选择本人评价“删除”
+  alt 取消二次确认
+    System --> Student : 不执行删除
+  else 确认删除
+    System -> System : 删除评价，刷新评分摘要
+    alt 关联问题条目尚未进入处理流程
+      System -> System : 同步清理该条目
+    else 条目处理中或已回复
+      System -> System : 解除评价关联，保留处理轨迹
+    end
+    System --> Student : 删除成功
+  end
+end
+
+note over System, Student
+  删除后评价不再公开展示；
+  已进入处理流程的轨迹不丢失。
+end note
+@enduml

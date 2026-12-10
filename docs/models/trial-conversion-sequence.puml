@@ -1,0 +1,50 @@
+@startuml
+skinparam defaultFontName "Noto Sans CJK SC"
+hide footbox
+autonumber
+title 试供发起、反馈与转正顺序图 · 依据 SRS v1.0
+
+actor 食堂管理员 as Admin
+participant 食见系统 as System
+actor 学生 as Student
+
+Admin -> System : 选择档口与菜品，填写试供起止时间与说明
+System -> System : 校验权限、起 < 止、时长 1–14 天与档口冲突
+alt 时间非法或档口冲突
+  System --> Admin : 提示并拒绝
+else 合法
+  System -> System : 创建试供活动（进行中）；目标档口菜品置“限时（试供中）”
+  System --> Admin : 试供已开始
+end
+
+Student -> System : 提交试供反馈（五维评分 + 是否希望转正）
+System -> System : 校验活动进行中、购买/领取凭证（核验方式见 2.6）
+alt 活动已结束
+  System --> Student : 入口关闭并提示
+else 无有效购买/领取凭证
+  System --> Student : 提示仅限实际购买/领取者
+else 凭证有效
+  System -> System : 校验五维完整
+  alt 五维未完成
+    System --> Student : 提示并拒绝
+  else 合法
+    System -> System : 记入本次试供活动，按菜品档案汇总
+    System --> Student : 反馈已提交
+  end
+end
+
+group 到期或管理员提前结束
+  System -> System : 结束试供；仅下架试供所在档口菜品；生成排名
+end
+
+opt 管理员确认转正（UC-307）
+  Admin -> System : 在试供记录中查看排名与反馈，确认“转正”
+  System -> System : 仅恢复该档口菜品为常规供应；其他档口不变
+  System --> Admin : 转正成功
+end
+
+note over System, Admin
+  不转正或未确认时，档口菜品保持下架，试供数据留存；
+  排名保留历史，试供结束后的自动下架不隐藏历史排名。
+end note
+@enduml

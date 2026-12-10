@@ -1,0 +1,28 @@
+@startuml
+skinparam defaultFontName "Noto Sans CJK SC"
+hide footbox
+autonumber
+title 想尝票投出与撤销顺序图 · 依据 SRS v1.0
+
+actor 学生 as Student
+participant 食见系统 as System
+
+Student -> System : 对菜品档案点击“想尝”
+System -> System : 校验登录、档案状态与是否在档
+alt 未登录
+  System --> Student : 引导至 UC-601
+else 档案不在档
+  System --> Student : 提示当前不可投票
+else 已投
+  System -> System : 撤销该票，档案票数减一
+  System --> Student : 已撤销
+else 未投
+  System -> System : 新增一票，档案票数加一；按学生与档案去重
+  System --> Student : 已投
+end
+
+note over System, Student
+  同一档案在不同档口不重复计票；
+  每人每个菜品档案至多一票，不设反对票。
+end note
+@enduml

@@ -1,0 +1,30 @@
+@startuml
+skinparam defaultFontName "Noto Sans CJK SC"
+hide footbox
+autonumber
+title 微信授权登录顺序图 · 依据 SRS v1.0
+
+actor 学生 as Student
+participant 食见系统 as System
+participant 微信身份服务 as WeChat
+
+Student -> System : 触发登录
+System -> WeChat : 请求微信授权
+alt 用户拒绝授权
+  WeChat --> System : 拒绝授权
+  System --> Student : 保持访客身份，仅开放只读功能
+else 微信服务异常
+  WeChat --> System : 返回异常
+  System --> Student : 提示“登录暂不可用”，保持访客身份
+else 授权成功
+  WeChat --> System : 返回用户标识
+  System -> System : 建立会话，记录会话标识与过期时间
+  System --> Student : 登录成功，获得交互型用例权限
+end
+
+note over System, WeChat
+  公开查询免登录；
+  H5 开发/演示测试登录入口仅构建期存在，
+  生产包严禁包含。
+end note
+@enduml

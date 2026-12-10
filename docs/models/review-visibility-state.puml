@@ -1,0 +1,23 @@
+@startuml
+!pragma layout smetana
+skinparam defaultFontName "Noto Sans CJK SC"
+skinparam nodesep 50
+skinparam ranksep 60
+title 评价公开状态图 · 依据 SRS v1.0
+
+[*] --> 公开 : 学生提交评价成功
+公开 --> 已下架 : 平台运营下架违规评价\n（填写原因）
+公开 --> [*] : 作者删除评价
+已下架 --> [*] : 作者删除评价
+
+note right of 公开
+  被举报不自动隐藏；
+  审核期间维持原公开状态。
+  作者编辑不改变公开状态。
+end note
+
+note right of 已下架
+  停止公开；作者看到“内容被移除”。
+  举报与审核记录留存，不向学生或访客展示。
+end note
+@enduml

@@ -1,0 +1,25 @@
+@startuml
+skinparam defaultFontName "Noto Sans CJK SC"
+hide footbox
+autonumber
+title 督办催办顺序图 · 依据 SRS v1.0
+
+actor 校方管理员 as School
+participant 食见系统 as System
+participant 站内通知 as Inbox
+
+School -> System : 对看板或列表中的超时条目标记“督办”，可选填说明
+System -> System : 重新校验 NFR-503 的受理超时或处理超时条件
+alt 已不符合超时条件
+  System --> School : 提示不满足条件；不标记、不通知
+else 仍符合超时条件
+  System -> System : 记录督办标记、操作人、时间与说明
+  System -> Inbox : 通知对应食堂管理员
+  System --> School : 督办成功
+end
+
+note over System, School
+  校方管理员为全校只读 + 督办，不能修改处理结果；
+  督办不改变问题条目的状态。
+end note
+@enduml

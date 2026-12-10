@@ -1,0 +1,38 @@
+@startuml
+skinparam defaultFontName "Noto Sans CJK SC"
+hide footbox
+autonumber
+title 新品建议提交与审核顺序图 · 依据 SRS v1.0
+
+actor 学生 as Student
+participant 食见系统 as System
+actor 平台运营 as Ops
+
+Student -> System : 提交新品建议（菜名、描述、可选期望档口）
+alt 必填或长度校验失败
+  System --> Student : 提示并拒绝提交
+else 校验通过
+  opt 菜名与已有菜品高度相似
+    System --> Student : 提示已存在档案，建议改为投想尝票
+  end
+  System -> System : 保存为“待审核”，不公开展示
+  System --> Student : 提交成功，进入运营审核队列
+end
+
+Ops -> System : 查看待审核建议
+Ops -> System : 执行“通过”或“驳回”（驳回须填理由）
+alt 通过
+  System -> System : 状态置“已通过”，公开展示并接受新品建议票
+else 驳回
+  System -> System : 状态置“已驳回”，记录理由；学生可见
+  opt 内容违规
+    System -> System : 可限制提交者短期提建议权限
+  end
+end
+System --> Ops : 审核完成
+
+note over System, Ops
+  新品建议票独立统计，
+  不转入想尝票或试供排名。
+end note
+@enduml

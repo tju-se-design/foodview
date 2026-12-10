@@ -1,0 +1,32 @@
+@startuml
+skinparam defaultFontName "Noto Sans CJK SC"
+hide footbox
+autonumber
+title 拒绝反馈顺序图 · 依据 SRS v1.0
+
+actor 食堂管理员 as Admin
+participant 食见系统 as System
+participant 站内通知 as Inbox
+
+Admin -> System : 对待受理或已受理条目执行“拒绝”
+System -> System : 校验本食堂权限与当前状态
+alt 非本食堂条目
+  System --> Admin : 返回 403，不改变状态
+else 状态不允许拒绝
+  System --> Admin : 提示并拒绝，不改变状态
+else 允许拒绝
+  Admin -> System : 填写拒绝理由（必填）
+  alt 理由为空
+    System --> Admin : 提示并拒绝提交
+  else 理由合法
+    System -> System : 置为“已拒绝”，记录操作人、时间与理由
+    System -> Inbox : 通知评价作者查看拒绝理由
+    System --> Admin : 拒绝成功
+  end
+end
+
+note over System, Admin
+  食堂管理员可拒绝已由他人受理的条目；
+  进入处理中后不得拒绝。
+end note
+@enduml
