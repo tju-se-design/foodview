@@ -177,3 +177,31 @@ Every item below is postponed on purpose. Update this table before writing the c
 | UI component library, UnoCSS, `sass` | Not added | Plain CSS only |
 | Frontend test framework | Not added | `pnpm type-check`, `pnpm build:h5` and manual checks |
 | Containerised deployment | Postponed | Applications stay out of containers while developing; add `backend/Dockerfile` and `docker-compose.prod.yml` (nginx serving `frontend/dist`) once there is a server |
+
+## 9. Human-AI collaboration boundary
+
+This section states who decides and what an agent must not do. Every other section applies to both people and agents.
+
+### Decisions belong to people
+
+- Product scope, requirement priority, technology choice, data model and permission model are decided by people. An agent offers options, trade-offs and impact analysis.
+- Changing this file or CONVENTION.md needs human approval; an agent never edits the conventions on its own.
+- The deferred-decision table in section 8 records human decisions. An agent may propose a change but must not mark an item as decided by itself.
+
+### Execution can be delegated; acceptance cannot
+
+- An agent may change code, write tests, edit docs and run builds. Before claiming something is done, it must actually run the section 2 checks (`mvn -q -DskipTests compile` for the backend, `pnpm type-check` and `pnpm build:h5` for the frontend). Do not claim done without running them.
+- Merging a pull request, releasing, running a database migration and deleting data are done by people.
+- Every hand-off states what changed, why, how it was verified, and what was not verified.
+
+### Hard limits
+
+- Never commit secrets or real credentials; a committed Flyway migration is changed only by adding a new version.
+- Do not bypass CI: no `--no-verify`, no direct push to `main`, no claiming a check passed when it did not run.
+- Do not touch `.github/workflows`, repository rules, the pinned dependency set or the supported platforms without approval.
+- No access to production databases, real student data or WeChat secrets; use anonymised test data only.
+
+### Ask when unsure
+
+- Rules the SRS leaves open (for example whether a trial that was not converted can be converted later) are not implemented on a guess; record them as open questions and ask a person.
+- Cross-module or irreversible changes get a proposal first. Out-of-scope problems are recorded separately, not fixed in passing.
