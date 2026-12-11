@@ -1,0 +1,101 @@
+# 食见分工方案
+
+五人小队各自负责什么、模块之间靠哪些接口对接、哪些文件只能一个人改。需求以 [SRS.md](SRS.md) 为准，工程约定见 [../CONVENTION.md](../CONVENTION.md)。
+
+下文用 P1 到 P5 指代成员，与 SRS 里 P0、P1 的需求优先级无关。
+
+## 前提
+
+- 代码仍处骨架阶段：后端只有统一响应、异常处理、健康检查和一个测试端点，业务表未建。
+- 需求已基线化：SRS v1.0，`models/` 下 27 个 puml 模型（用例图、领域类图、状态图、顺序图）。
+- 鉴权已定为 Spring Security + JWT，见约定文件第 8 节。
+- 本文件不排期，只说明依赖关系：谁必须先交付，谁可以并行。
+
+## 切分原则
+
+一人负责一个 SRS 业务模块，后端 domain 包、前端页面和 `src/api/` 里的请求函数由同一人写。
+
+仓库约定要求后端按 domain 分包，每个 domain 自带 controller/service/mapper/entity/dto，而 SRS 正好按 3.1.1 到 3.1.6 分模块，边界是现成的。审核类动作也归到被处理的对象所在域：举报评价进反馈域，审核新品建议进共创域，合并重复菜品档案进菜品域。运营侧要看一个统一待审队列，由数据侧加只读查询解决，两域不共享可写表。
+
+前后端横切的问题是前端全程等接口，后端五个人抢同一个 `ApiResponse` 和 `ErrorCode`，小程序的双端差异压在一个人身上。
+
+## 分工
+
+| 成员 | 负责模块 | 后端包 | 前端目录 | 对外提供 |
+| --- | --- | --- | --- | --- |
+| P1 | 3.1.6 账号与权限（FR-611 至 613）加公共层 | `common/`、`account/` | `src/request/`、`src/stores/` | 过滤器链、权限与数据范围校验、站内通知、`ErrorCode` 通用段 |
+| P2 | 3.1.1 菜品数字档案、3.1.5 访客参考、FR-614 菜品合并 | `dish/`、`shop/` | `pages/dish/`、`pages/stall/`、`pages/visitor/` | 档口供应状态机的唯一写入口，菜品与档口的只读查询 |
+| P3 | 3.1.2 结构化反馈，含举报与评价下架 | `feedback/` | `pages/feedback/` | 五维评分聚合、问题条目状态机、超时判定、试供反馈写入 |
+| P4 | 3.1.3 菜单共创，含新品建议审核 | `cocreation/` | `pages/co-creation/` | 投票、试供、排名、转正 |
+| P5 | 3.1.4 食堂与校方数据 | `analytics/` | `pages/dashboard/`、`components/`、`pages.json` | 聚合看板、价格历史、CSV 导出、演示数据与压测脚本 |
+
+P3 的用例最多：8 个 P0 用例，含问题条目的五状态机和 NFR-503 的 48/72 小时超时口径。
+
+## 鉴权底座（P1）
+
+依赖用 `spring-boot-starter-security` 与 `spring-boot-starter-oauth2-resource-server`，签发走 `NimbusJwtEncoder`，校验交给 `.oauth2ResourceServer(jwt -> ...)`，这样手写的 JWT 逻辑只剩签发一处。Boot 4 改过若干 starter 名字，落依赖时按实际坐标确认。不引入 `jjwt`：它的版本要自己钉，和仓库"不手钉依赖版本"的习惯相反。
+
+P1 的交付清单：
+
+- `SecurityFilterChain`：无状态，关 CSRF 与 formLogin/httpBasic；公开面只放 FR-512 规定的只读接口和 `/actuator/health`，其余要求认证。
+- `JwtService`：签发 `sub=accountId`、`role`、`exp`，有效期 7 天。密钥读环境变量，本地开发值标注 local-only，生产由环境提供。
+- 认证失败和鉴权失败各配一个处理器，输出 `{code, message, data}` 信封。这两类异常发生在过滤器链里，`@RestControllerAdvice` 接不到，不配处理器前端只能拿到空 body。
+- 数据范围不放 token。token 只带 accountId 和 role，档口与食堂的归属每次查库，否则改一次绑定要等 token 过期才生效，这段时间里越权请求会成功。
+- 内部账号用 `BCryptPasswordEncoder`；小程序登录走 `uni.login` → `jscode2session` → openid → 建账号 → 签 token。
+- H5 开发期的测试登录入口按 UC-601 备选流 2c 处理：`#ifdef H5` 编译期剔除，不能做成运行时开关。
+- `src/request/index.ts` 统一加 `Authorization: Bearer`，token 存 `uni.setStorageSync`，401 时清 token 回访客态。
+
+## 跨模块契约
+
+| 契约 | 拥有者 | 使用方 | 规则 |
+| --- | --- | --- | --- |
+| 档口供应状态迁移 | P2 | P4 的试供发起与到期下架 | 只调方法，不改状态字段，否则 `stall-supply-state.puml` 一张状态图两处实现 |
+| 五维评分聚合 | P3 | P2 详情页、P4 排名、P5 看板 | 一份 SQL；档案票数不按档口重复累加（FR-431） |
+| 超时判定 | P3 | P5 看板高亮、P1 站内通知 | NFR-503 的 48h/72h 只有一处实现 |
+| 权限与数据范围 | P1 | 所有写接口 | `@PreAuthorize` 加一个 `DataScopeChecker`，各域不自写 `if` 判断归属 |
+| 站内通知 | P1 | P3 回复提醒、P4 结果通知 | 调 `notify(...)`，不各自建通知表 |
+
+## 依赖顺序
+
+```
+P1 鉴权与公共层 ──┬──> P2 菜品档案 ──┬──> P3 反馈闭环 ──┐
+                  │                  ├──> P4 菜单共创 ──┼──> P5 聚合看板
+                  └──────────────────┴──> P5 访客参考 ──┘
+P5 的组件、路由与分包骨架在全程可并行，不阻塞任何人
+```
+
+没有排期压力，第一批交付不必追求完整功能。先合一个最小纵切（登录加一个受保护的空接口），把过滤器链、信封格式和权限注解的用法固定下来，后面四个人照抄。P1 的过滤器链合入之前，别人的写接口只能开在放行路径上。
+
+## 共享文件与号段
+
+| 文件 | 处置 |
+| --- | --- |
+| `SecurityConfig`、`src/request/index.ts`、`common/**` | P1 独占 |
+| `ErrorCode` | 按号段加常量：1xxx 账号、2xxx 菜品、3xxx 反馈、4xxx 共创、5xxx 数据 |
+| `pom.xml` | 依赖只由 P1 加，避免各人钉不同版本 |
+| `src/pages.json` | P5 独占，tabBar、分包、主包体积预算都在这里 |
+| `db/migration/` | 一人一个脚本：`V2__account.sql`、`V3__dish.sql`、`V4__feedback.sql`、`V5__cocreation.sql`、`V6__analytics.sql`；已合并的脚本不改（C3） |
+| `application*.yml` | P1 改，别人的配置项在 PR 里说明，由 P1 落 |
+
+要改别人的包，先开 issue 说明理由，或者让对方多出一个接口。
+
+## 完成标准
+
+一个域算做完，要同时满足：
+
+- SRS 里本域 P0 用例在 H5 和微信开发者工具里都能走通。
+- 未登录返回 401、越权返回 403，body 是统一信封。按附录 C 的追踪表逐条打接口验，不只看页面藏没藏入口。
+- 新增分支有 JUnit 测试，输入输出是具体值。
+- `./mvnw -B verify`、`pnpm type-check`、`pnpm build:h5`、`pnpm build:mp-weixin` 全绿。
+- 迁移能在空库上重放：`docker compose down -v && docker compose up -d`，再启后端。
+
+## 已定与待定
+
+| 事项 | 状态 |
+| --- | --- |
+| 鉴权框架 | 已定：Spring Security + JWT |
+| token 存放 | 已定：统一用 `uni.setStorageSync`，H5 与小程序一套代码，不碰 DOM |
+| 有效期与刷新 | 已定：单个 access token 有效 7 天，不做 refresh |
+| 内部账号首登改密 | 表结构先留 `must_change_password` 字段；改密流程待 SRS 2.6 补齐 |
+| P1 优先级的需求（FR-103、FR-218、FR-433） | 各归其域，P0 完成后处理 |
+| 对象存储 | 未选型，FR-218 依赖它，P3 在选型前不实现上传 |

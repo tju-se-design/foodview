@@ -171,7 +171,7 @@ was fetched separately. Closes #21.
 | 事项 | 现状 | 备注 |
 | --- | --- | --- |
 | `shop` / `dish` / `review` 等业务表 | 未建 | 需求定了再写 `V1__init.sql` |
-| 登录鉴权 | 未做 | 所有接口当前放行；Sa-Token 与 Spring Security + JWT 尚未选型 |
+| 登录鉴权 | 已选型，未实现 | Spring Security + JWT；过滤器链合入前所有接口放行，落地清单见 [docs/PLAN.md](docs/PLAN.md) |
 | Redis | 未接入 | 先不加依赖 |
 | 对象存储（图片上传） | 未选型 | 本地先落磁盘也不做，等有上传需求 |
 | 接口文档与前端类型生成 | 未接入 | springdoc + `openapi-typescript` 是候选方案 |

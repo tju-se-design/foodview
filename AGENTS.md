@@ -170,7 +170,7 @@ Every item below is postponed on purpose. Update this table before writing the c
 | Item | Status | Notes |
 | --- | --- | --- |
 | Business tables (`shop`, `dish`, `review`, ...) | Not created | Write `V1__init.sql` once the model settles |
-| Authentication | Not built | Every endpoint is open; Sa-Token versus Spring Security with JWT is undecided |
+| Authentication | Chosen, not built | Spring Security with JWT; every endpoint stays open until the filter chain lands. See [docs/PLAN.md](docs/PLAN.md) |
 | Redis | Not wired | No dependency yet |
 | Object storage for uploads | Undecided | Not even local disk storage until uploading is a real requirement |
 | API docs and frontend type generation | Not wired | springdoc plus `openapi-typescript` is the candidate |
