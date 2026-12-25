@@ -45,8 +45,10 @@ public class SecurityConfig {
                         .accessDeniedHandler(accessDeniedHandler)
                 )
                 .authorizeHttpRequests(auth -> auth
-                        // 基础设施与认证入口（/auth/dev-login 仅在 dev profile 注册，放行路径以便非 dev 环境直返 404，满足 TC-AUTH-06）
-                        .requestMatchers(HttpMethod.GET, "/ping", "/actuator/health").permitAll()
+                        // 基础设施与认证入口：
+                        // 1) Actuator 仅暴露 health，放行 /actuator/** 以便未暴露路径交由 GlobalExceptionHandler 统一返回 404（CONVENTION §6 / TC-NFR-03）
+                        // 2) /auth/dev-login 仅在 dev profile 注册，放行路径以便非 dev 环境直返 404（TC-AUTH-06）
+                        .requestMatchers(HttpMethod.GET, "/ping", "/actuator/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/auth/wechat-login", "/auth/internal-login", "/auth/dev-login").permitAll()
                         // FR-512 访客与全员公开只读面
                         .requestMatchers(HttpMethod.GET,
