@@ -95,7 +95,7 @@ was fetched separately. Closes #21.
 
 - 标题沿用 Conventional Commit 格式；描述至少写清：**动机（为什么）**、**改动内容**、**验证方式**（跑了哪些命令、手测了什么）。UI 改动附截图或录屏。
 - 合并前要求：
-  - GitHub 规则集要求 PR，且 `backend` 与 `frontend` 两个 check 必须通过。approve 数量当前设为 0，可以自己合自己的 PR；想强制 review 就改规则集，别只改这份文档；
+  - GitHub 规则集要求 PR、至少 1 个他人的 approve，且 `backend` 与 `frontend` 两个 check 必须通过。GitHub 不允许 approve 自己的 PR，合并前必须由其他人 approve；
   - 后端改动跑过 `cd backend && mvn -q -DskipTests compile`，前端改动跑过 `cd frontend && pnpm type-check && pnpm build:h5`；
   - 涉及表结构的改动，从空库重放一遍迁移（`docker compose down -v && docker compose up -d` 后启动后端）；
   - CI（`.github/workflows/ci.yml`）两个 job 全绿：`backend` 跑 `./mvnw -B verify`，`frontend` 跑 `pnpm install --frozen-lockfile`、`type-check`、`build:h5`、`build:mp-weixin`。
