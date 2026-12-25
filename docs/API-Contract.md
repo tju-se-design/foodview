@@ -67,6 +67,9 @@
 | `404 Not Found` | 资源不存在 | 路由未匹配、目标食堂/菜品/评价/问题条目不存在 |
 | `409 Conflict` | 业务冲突 | 同日重复评价、重复投票/举报、问题条目乐观锁并发冲突、状态机非法流转 |
 | `500 Internal Server Error` | 服务异常 | 未预期内部异常（响应脱敏，不返回堆栈） |
+| `501 Not Implemented` | 能力未启用 | 依赖未选型外部能力且尚未开启的 P1 预留端点（如 `FR-218` 附图上传预签名） |
+
+> **HTTP 状态码与四位业务码映射说明**：当前后端骨架中 `ErrorCode` 仅含 `400 / 404 / 500`，`GlobalExceptionHandler#handleBiz` 直接将 `errorCode.code()` 传入 `ResponseEntity.status(...)`。落地 `1001 ~ 5999` 四位业务码前，P1 须先在 `ErrorCode` 中拆出独立的 `httpStatus`（标准三位 HTTP 状态码）与业务 `code`（四位号段）两个字段，确保 HTTP 协议状态与响应体业务码解耦。
 
 **业务错误码分段规划（与 `docs/PLAN.md` 对齐）**：
 
@@ -115,9 +118,9 @@
 | 方法 | 路径 | 功能说明 | 允许角色 | 核心请求参数 / Body | 关键错误码 |
 | --- | --- | --- | --- | --- | --- |
 | `POST` | `/api/auth/wechat-login` | 学生微信小程序 `code` 换取 JWT | `VISITOR` | `{ "code": "0a1b...", "nickname": "食客小王" }` | `1001`, `1003` |
-| `POST` | `/api/auth/dev-login` | H5 开发/演示测试登录（生产禁用且小程序构建期剔除） | `VISITOR` | `{ "mockAccountKey": "student_demo" }` | `403`, `1003` |
+| `POST` | `/api/auth/dev-login` | H5 开发/演示测试登录（仅开发构建/本地 `dev` profile 生效，生产包与小程序在构建期彻底剔除，不作运行时开关，见 `UC-601` 备选流 2c） | `VISITOR` | `{ "mockAccountKey": "student_demo" }` | `403`, `1003` |
 | `POST` | `/api/auth/internal-login` | 内部账号密码登录（4 类内部角色） | `VISITOR` | `{ "username": "canteen1_admin", "password": "***" }` | `1002`, `1003` |
-| `POST` | `/api/auth/change-password` | 内部账号改密（首次登录强制执行） | 4 类内部角色 | `{ "oldPassword": "***", "newPassword": "***" }` | `1002`, `400` |
+| `POST` | `/api/auth/change-password` | 内部账号改密（表结构先留 `must_change_password`，完整首登改密流程待 `SRS §2.6` 补齐后落地） | 4 类内部角色 | `{ "oldPassword": "***", "newPassword": "***" }` | `1002`, `400` |
 | `GET` | `/api/auth/me` | 获取当前登录账号信息与绑定范围 | 已登录用户 | 无 | `401` |
 | `POST` | `/api/admin/accounts` | 平台运营创建内部账号（不可自注册） | `OPERATOR` | `{ "username", "initPassword", "role", "nickname", "boundCanteenId", "boundStallId" }` | `403`, `1005` |
 | `PATCH` | `/api/admin/accounts/{id}/status` | 平台运营启用/停用内部账号并吊销会话 | `OPERATOR` | `{ "status": "DISABLED" }` | `403`, `404` |
@@ -166,13 +169,15 @@
 | 方法 | 路径 | 功能说明 | 允许角色 | 核心请求参数 / Body | 关键错误码 |
 | --- | --- | --- | --- | --- | --- |
 | `GET` | `/api/dishes/search` | 按菜名跨食堂搜索（排除下架；售罄保留标识并排在售后方） | `VISITOR`（全部） | Query: `keyword`, `canteenId`, `category`, `page`, `size` | `400` |
-| `GET` | `/api/stall-dishes/{id}` | 查看档口菜品详情（含档口价、供应态、五维均分、想尝票数与公开评价摘要） | `VISITOR`（全部） | Path: `id` | `2003` |
+| `GET` | `/api/stall-dishes/{id}` | 查看档口菜品详情（含档口价、供应态、五维均分、想尝票数与公开评价摘要；已下架即使通过旧链接访问也返回 `404`，见 `UC-102` 备选流 1a） | `VISITOR`（全部） | Path: `id` | `404`, `2003` |
 | `GET` | `/api/dishes/{archiveId}/compare` | 跨档口对比同一菜品档案的价格、均分与供应态（**P1 `FR-103`**） | `VISITOR`（全部） | Path: `archiveId` | `2003` |
 | `POST` | `/api/admin/stalls/{stallId}/dishes` | 食堂管理员为本食堂档口上架新菜品（绑定或新建 `dish_archive`） | `CANTEEN_ADMIN` | `{ "dishArchiveId", "dishName", "category", "priceCents", "description" }` | `403`, `1006`, `2004` |
 | `PATCH` | `/api/admin/stall-dishes/{id}/listing` | 食堂管理员上下架本食堂档口菜品 | `CANTEEN_ADMIN` | `{ "listingStatus": "OFF_SHELF" }` | `403`, `1006`, `2003` |
 | `PATCH` | `/api/staff/stall-dishes/{id}/supply` | 档口员工/食堂管理员更新供应状态（在售/售罄/常规限时） | `STALL_STAFF`、`CANTEEN_ADMIN` | `{ "supplyStatus": "REGULAR_LIMITED", "limitedStartAt", "limitedEndAt" }` | `403`, `1006`, `2005` |
 | `PATCH` | `/api/staff/stall-dishes/{id}/price` | 档口员工/食堂管理员改价（事务内同步写 `price_history`） | `STALL_STAFF`、`CANTEEN_ADMIN` | `{ "newPriceCents": 1600 }` | `400`, `403`, `1006` |
+| `GET` | `/api/ops/dish-archives/duplicates` | 平台运营查看疑似重复菜品档案候选列表及关联档口/票数摘要（`UC-603`） | `OPERATOR` | Query: `page`, `size` | `403` |
 | `POST` | `/api/ops/dish-archives/merge` | 平台运营合并重复/争议菜品档案（迁移关联并去重想尝票） | `OPERATOR` | `{ "sourceArchiveId": 108, "targetArchiveId": 12, "reason": "同名重复建档" }` | `403`, `2003`, `2006` |
+| `POST` | `/api/ops/dish-archives/duplicates/dismiss` | 平台运营将候选对标记为“非重复”，后续不再提示（`UC-603` 备选流 2a） | `OPERATOR` | `{ "archiveIdA": 108, "archiveIdB": 12 }` | `403`, `2003` |
 
 **典型示例：`GET /api/dishes/search?keyword=黄焖鸡&page=1&size=10`**
 
@@ -229,17 +234,18 @@
 
 | 方法 | 路径 | 功能说明 | 允许角色 | 核心请求参数 / Body | 关键错误码 |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/api/stall-dishes/{stallDishId}/reviews` | 分页查看某档口菜品的公开评价列表（匿名昵称，不含内部备注与问题回复） | `VISITOR`（全部） | Query: `page`, `size` | `2003` |
+| `GET` | `/api/stall-dishes/{stallDishId}/reviews` | 分页查看某档口菜品的公开评价列表（匿名昵称，不含内部备注与问题回复；菜品已下架时返回 `404`） | `VISITOR`（全部） | Query: `page`, `size` | `404`, `2003` |
 | `POST` | `/api/reviews` | 学生提交五维评价（若勾选 `problemTypes` 则同事务建 `feedback_ticket`） | `STUDENT` | `{ "stallDishId", "tasteScore", "priceScore", "portionScore", "supplyScore", "hygieneScore", "content", "problemTypes": ["PORTION_LESS"] }` | `400`, `401`, `3001` |
 | `PUT` | `/api/reviews/{id}` | 学生修改本人评价（置 `isEdited=true`；新增问题类型可补建单，不可撤销已建单） | 评价作者本人 | 同上评分与内容字段 | `403`, `404`, `3002` |
-| `DELETE` | `/api/reviews/{id}` | 学生删除本人评价（保留已进入处理轨迹的问题条目并解绑 `review_id`） | 评价作者本人 | Path: `id` | `403`, `404` |
-| `GET` | `/api/my/feedback-tickets` | 学生查看本人提交的问题条目列表、当前状态、回复/拒绝理由与公开轨迹 | `STUDENT` | Query: `status`, `page`, `size` | `401` |
+| `DELETE` | `/api/reviews/{id}` | 学生删除本人评价（未进入处理流程的条目同步清理；处理中/已回复条目解除 `review_id` 关联并保留轨迹，见 `UC-202b`） | 评价作者本人 | Path: `id` | `403`, `404` |
+| `GET` | `/api/my/feedback-tickets` | 学生查看本人提交的问题条目列表、当前状态、回复/拒绝理由与公开轨迹（含菜品已下架条目） | `STUDENT` | Query: `status`, `page`, `size` | `401` |
+| `GET` | `/api/feedback-tickets/{id}` | 查看单条问题条目详情与流转轨迹（作者不含 `internalRemark`；非作者学生返回 `403`；内部角色按数据范围返回） | 问题作者本人 / 有权内部角色 | Path: `id` | `401`, `403`, `404`, `1006` |
 | `POST` | `/api/feedback-tickets/{id}/close` | 学生确认问题已解决并关闭（仅 `REPLIED -> CLOSED`） | 问题作者本人 | `{ "publicNote": "分量已改善" }` | `403`, `3003` |
 | `GET` | `/api/feedback-tickets` | 内部角色按数据范围检索问题条目（支持按状态、超时 48h/72h、是否督办筛选） | `STALL_STAFF`、`CANTEEN_ADMIN`、`SCHOOL_ADMIN` | Query: `canteenId`, `stallId`, `status`, `overdueOnly`, `escalatedOnly`, `page`, `size` | `403`, `1006` |
 | `POST` | `/api/feedback-tickets/{id}/accept` | 受理问题条目并锁定 `handler_id`（`PENDING -> ACCEPTED`，乐观锁 `version`） | 本档口员工 / 本食堂管理员 | `{ "version": 0, "internalRemark": "已通知厨师核查" }` | `403`, `1006`, `3003`, `3004` |
 | `POST` | `/api/feedback-tickets/{id}/process` | 开始处理（`ACCEPTED -> PROCESSING`，仅原受理人，不重置 72h 计时） | 当前 `handler_id` | `{ "version": 1, "publicNote": "正在核查打菜克重" }` | `403`, `3003`, `3004` |
-| `POST` | `/api/feedback-tickets/{id}/reply` | 提交正式回复并通知学生（`ACCEPTED/PROCESSING -> REPLIED`） | 当前 `handler_id` | `{ "version": 2, "replyContent": "已加配标准量勺...", "internalRemark": "..." }` | `400`, `403`, `3003`, `3004` |
-| `POST` | `/api/feedback-tickets/{id}/reject` | 拒绝问题条目并必填学生可见理由（`PENDING/ACCEPTED -> REJECTED`；食堂管理员享拒绝例外） | 本档口员工（限未锁或本人） / 本食堂管理员 | `{ "version": 1, "rejectReason": "该菜品当日已停售，请核对窗口" }` | `403`, `1006`, `3003`, `3004`, `3005` |
+| `POST` | `/api/feedback-tickets/{id}/reply` | 提交正式回复并通知学生（仅 `PROCESSING -> REPLIED`，须先进入处理中，见 `FR-214 / feedback-state.puml`） | 当前 `handler_id` | `{ "version": 2, "replyContent": "已加配标准量勺...", "internalRemark": "..." }` | `400`, `403`, `3003`, `3004` |
+| `POST` | `/api/feedback-tickets/{id}/reject` | 拒绝问题条目并必填学生可见理由（仅 `PENDING/ACCEPTED -> REJECTED`；仅本食堂管理员可执行且可越过他人受理锁定，档口员工无权拒绝，见 `FR-215 / UC-205`） | `CANTEEN_ADMIN`（本食堂管理员） | `{ "version": 1, "rejectReason": "该菜品当日已停售，请核对窗口" }` | `403`, `1006`, `3003`, `3004`, `3005` |
 | `POST` | `/api/feedback-tickets/{id}/supervise` | 校方对 48h/72h 超时条目发起督办（仅写督办记录与红标，严禁改状态/回复） | `SCHOOL_ADMIN` | `{ "note": "已超 48h 未受理，请食堂当日反馈" }` | `403`, `3006` |
 | `POST` | `/api/reviews/{id}/reports` | 学生举报违规评价（先发后审，同人同评价防重） | `STUDENT` | `{ "reportType": "ABUSE", "reportDesc": "存在人身攻击言论" }` | `401`, `404`, `3007` |
 | `POST` | `/api/ops/reports/{id}/audit` | 平台运营审核举报（通过则隐藏评价并记录审核理由，驳回则恢复常态） | `OPERATOR` | `{ "decision": "APPROVED_HIDE", "auditReason": "违反社区文明规范" }` | `403`, `404`, `409` |
@@ -296,8 +302,8 @@
 | `POST` | `/api/trials` | 食堂管理员为本食堂档口发起试供（起止 1~14 天，调 P2 置 `TRIAL_LIMITED`） | `CANTEEN_ADMIN` | `{ "stallDishId": 205, "startAt": "2026-04-25 10:30:00", "endAt": "2026-05-05 20:00:00", "description": "春季新品试供" }` | `403`, `1006`, `4003`, `4004` |
 | `POST` | `/api/trials/{id}/feedbacks` | 学生提交试供定向反馈（五维评分 + 是否希望转正） | `STUDENT` | `{ "tasteScore": 5, "priceScore": 4, "portionScore": 4, "supplyScore": 5, "hygieneScore": 5, "wantPromote": true, "comment": "希望常驻" }` | `400`, `401`, `4005`, `4006` |
 | `POST` | `/api/trials/{id}/end` | 食堂管理员提前结束试供（调 P2 下架本档口菜品并生成历史排名） | `CANTEEN_ADMIN` | `{ "reason": "食材备货提前售罄" }` | `403`, `1006`, `4006` |
-| `POST` | `/api/trials/{id}/promote` | 食堂管理员确认试供菜品转正（调 P2 恢复本档口常规在售） | `CANTEEN_ADMIN` | `{ "regularPriceCents": 1800 }` | `403`, `1006`, `4006` |
-| `GET` | `/api/co-creation/rankings` | 查看共创排名（试供中/历史试供，按想尝票优先、同票按试供五维均分） | `VISITOR`（全部） | Query: `status`, `canteenId`, `page`, `size` | — |
+| `POST` | `/api/trials/{id}/promote` | 食堂管理员确认试供菜品转正（调 P2 恢复本档口常规在售；不转正时保持 `ENDED` 与下架状态，见 `UC-307` 备选流 2a；已明确选择“不转正”后能否再转正为 SRS 待决项） | `CANTEEN_ADMIN` | `{ "regularPriceCents": 1800 }` | `403`, `1006`, `4006` |
+| `GET` | `/api/co-creation/rankings` | 查看共创排名（按 `FR-324`：`tab=TRIAL_ENDED` 仅返回已结束试供的菜品排名，按档案想尝票优先、同票按试供五维均分；`tab=REGULAR_WANT` 单列常规在档菜品想尝票，二者不混排） | `VISITOR`（全部） | Query: `tab`（`TRIAL_ENDED`/`REGULAR_WANT`）, `canteenId`, `page`, `size` | `400` |
 
 ### 3.6 食堂与校方聚合数据（P5：`analytics/`，对应 `FR-431 ~ FR-433`）
 
@@ -318,8 +324,8 @@
 | --- | --- | --- | --- | --- |
 | `GET /api/ping` | `PingController.java` 已实现，返回 `{code:0, message:"ok", data:{status:"up"}}` | `src/api/ping.ts` 调用 `request<PingResult>("/ping")`，`pages/index/index.vue` 已消费 | `pom.xml` 未引入 `springdoc-openapi`，无自动生成 OpenAPI JSON | **前后端完全一致**；待引入 OpenAPI 后补齐自动文档。 |
 | `GET /api/actuator/health` | `application.yml` 已配置仅暴露 `health` | 前端不调用 | Actuator 端点不纳入业务 OpenAPI | **符合安全收敛规范**。 |
-| 统一信封与错误处理 | `ApiResponse` 已定义；`ErrorCode` 目前仅有 `400 / 404 / 500`；`GlobalExceptionHandler` 已处理 `BizException`、参数校验、`NoResourceFoundException` 与 500 | `src/request/index.ts` 已按 `200 <= statusCode < 300 && body?.code === 0` 校验信封并抛出 `RequestError` | 未生成 | **差距 1**：后端 `ErrorCode.java` 缺少 `401 / 403 / 409` 及 `1xxx~5xxx` 业务码；**差距 2**：`src/request/index.ts` 尚未自动注入 `Authorization: Bearer <token>`，也未对 `401` 响应执行清 Token 回退访客态逻辑（需由 P1 在鉴权 PR 中补齐）。 |
-| 6 大业务模块接口（共 52 个） | 尚未编写业务 Controller/Service/Flyway 迁移 | 尚未编写业务 `src/api/<domain>.ts` 与 Pinia Store | `springdoc-openapi` 未接入 | **差距 3（预期阶段差距）**：所有业务接口均处于设计契约阶段，按 `docs/PLAN.md` 依赖顺序由 P1 -> P2 -> P3/P4 -> P5 落地；建议在 P1 接入 `springdoc-openapi`（仅 `dev` profile 开启 Swagger UI），确保代码注解与本文档持续同步。 |
+| 统一信封与错误处理 | `ApiResponse` 已定义；`ErrorCode` 目前仅有 `400 / 404 / 500`；`GlobalExceptionHandler` 已处理 `BizException`、参数校验、`NoResourceFoundException` 与 500 | `src/request/index.ts` 已按 `200 <= statusCode < 300 && body?.code === 0` 校验信封并抛出 `ApiError` | 未生成 | **差距 1**：后端 `ErrorCode.java` 缺少 `401 / 403 / 409` 及 `1xxx~5xxx` 业务码，且当前 `GlobalExceptionHandler#handleBiz` 直接把 `errorCode.code()` 传给 `ResponseEntity.status(...)`，新增四位业务码前须先拆分为 `httpStatus` 与业务 `code` 两字段；**差距 2**：`src/request/index.ts` 尚未自动注入 `Authorization: Bearer <token>`，也未对 `401` 响应执行清 Token 回退访客态逻辑（需由 P1 在鉴权 PR 中补齐），且 `ApiError` 在业务码非 HTTP 状态码时未保留原始 HTTP 状态码。 |
+| 6 大业务模块接口（共 55 个） | 尚未编写业务 Controller/Service/Flyway 迁移 | 尚未编写业务 `src/api/<domain>.ts` 与 Pinia Store | `springdoc-openapi` 未接入 | **差距 3（预期阶段差距）**：所有业务接口均处于设计契约阶段，按 `docs/PLAN.md` 依赖顺序由 P1 -> P2 -> P3/P4 -> P5 落地；建议在 P1 接入 `springdoc-openapi`（仅 `dev` profile 开启 Swagger UI），确保代码注解与本文档持续同步。 |
 
 ---
 
@@ -336,9 +342,9 @@
 
 | 测试用例（`PingControllerTest.java`） | 覆盖接口 / 机制 | 场景类型 | 预期 HTTP / 信封结果 | 状态 |
 | --- | --- | --- | --- | --- |
-| `pingReturnsOkEnvelope` | `GET /ping`（运行时 `/api/ping`） | 正常场景 | `200` + `code=0, message="ok", data.status="up"` | 已在仓库 CI（JDK 25）通过；本机待装 JDK 25 后复跑 |
-| `bizExceptionReturnsErrorEnvelopeWithMappedStatus` | `BizException(ErrorCode.NOT_FOUND)` | 业务异常场景 | `404` + `code=404, message="not found", data=null` | 已在仓库 CI（JDK 25）通过 |
-| `unmatchedRouteReturns404Envelope` | `GET /no-such-route`（`NoResourceFoundException`） | 路由异常场景 | `404` + `code=404`（不误落入 500 兜底） | 已在仓库 CI（JDK 25）通过 |
+| `pingWrapsThePayloadInTheEnvelope` | `GET /ping`（运行时 `/api/ping`） | 正常场景 | `200` + `code=0, message="ok", data.status="up"` | 已在仓库 CI（JDK 25）通过；本机待装 JDK 25 后复跑 |
+| `bizExceptionKeepsItsStatusCodeAndEnvelope` | `GET /failing`（`BizException(ErrorCode.NOT_FOUND, "菜品不存在")`） | 业务异常场景 | `404` + `code=404, message="菜品不存在", data=null` | 已在仓库 CI（JDK 25）通过 |
+| `noResourceIsNotFound` | `GET /missing`（`NoResourceFoundException`） | 路由异常场景 | `404` + `code=404`（不误落入 500 兜底） | 已在仓库 CI（JDK 25）通过 |
 
 ### 5.3 待环境就绪后的本地实测命令清单
 
@@ -364,10 +370,10 @@ curl.exe -i -X POST http://localhost:8080/api/reviews -H "Content-Type: applicat
 ### 5.4 明确标注：当前未实测接口清单
 
 - **已实现但本机未实时 HTTP 探活（2 个）**：`GET /api/ping`、`GET /api/actuator/health`。
-- **规划契约、尚未实现且未实测（52 个）**：
+- **规划契约、尚未实现且未实测（55 个）**：
   - 账号与通知域（9 个）：`/api/auth/wechat-login`、`/api/auth/dev-login`、`/api/auth/internal-login`、`/api/auth/change-password`、`/api/auth/me`、`/api/admin/accounts`、`/api/admin/accounts/{id}/status`、`/api/notifications`、`/api/notifications/{id}/read`。
   - 食堂与档口域（4 个）：`/api/canteens`、`/api/canteens/{id}`、`/api/admin/stalls`、`/api/admin/stalls/{id}`。
-  - 菜品与供应域（8 个）：`/api/dishes/search`、`/api/stall-dishes/{id}`、`/api/dishes/{archiveId}/compare`、`/api/admin/stalls/{stallId}/dishes`、`/api/admin/stall-dishes/{id}/listing`、`/api/staff/stall-dishes/{id}/supply`、`/api/staff/stall-dishes/{id}/price`、`/api/ops/dish-archives/merge`。
-  - 结构化反馈与内容安全域（15 个）：`/api/stall-dishes/{stallDishId}/reviews`、`/api/reviews`（POST）、`/api/reviews/{id}`（PUT/DELETE）、`/api/my/feedback-tickets`、`/api/feedback-tickets`（GET）、`/api/feedback-tickets/{id}/accept|process|reply|reject|close|supervise`、`/api/reviews/{id}/reports`、`/api/ops/reports/{id}/audit`、`/api/reviews/{id}/images/presign`。
+  - 菜品与供应域（10 个）：`/api/dishes/search`、`/api/stall-dishes/{id}`、`/api/dishes/{archiveId}/compare`、`/api/admin/stalls/{stallId}/dishes`、`/api/admin/stall-dishes/{id}/listing`、`/api/staff/stall-dishes/{id}/supply`、`/api/staff/stall-dishes/{id}/price`、`/api/ops/dish-archives/duplicates`、`/api/ops/dish-archives/merge`、`/api/ops/dish-archives/duplicates/dismiss`。
+  - 结构化反馈与内容安全域（16 个）：`/api/stall-dishes/{stallDishId}/reviews`、`/api/reviews`（POST）、`/api/reviews/{id}`（PUT/DELETE）、`/api/my/feedback-tickets`、`/api/feedback-tickets`（GET）、`/api/feedback-tickets/{id}`（GET）、`/api/feedback-tickets/{id}/accept|process|reply|reject|close|supervise`、`/api/reviews/{id}/reports`、`/api/ops/reports/{id}/audit`、`/api/reviews/{id}/images/presign`。
   - 菜单共创域（12 个）：`/api/dishes/{archiveId}/want-vote`（PUT/DELETE）、`/api/proposals`（POST/GET）、`/api/ops/proposals/{id}/audit`、`/api/proposals/{id}/vote`（PUT/DELETE）、`/api/trials`、`/api/trials/{id}/feedbacks`、`/api/trials/{id}/end`、`/api/trials/{id}/promote`、`/api/co-creation/rankings`。
   - 聚合数据域（4 个）：`/api/analytics/dashboard`、`/api/analytics/price-history`、`/api/analytics/ops-pending-queue`、`/api/analytics/dashboard/export`。

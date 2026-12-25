@@ -56,6 +56,15 @@ cd frontend && pnpm dev:h5                # 浏览器 http://localhost:5173
 
 ## 当前进度
 
-骨架阶段。后端只有统一响应、异常处理、一个测试端点和健康检查；前端只有模板页和一个连通性检查按钮。业务表、登录鉴权、数据看板都还没开始。
+骨架阶段。后端只有统一响应、异常处理、一个测试端点和健康检查；前端只有模板页和一个连通性检查按钮。需求基线、架构决策、概要设计与 API 契约已完成，业务表、登录鉴权、数据看板尚未进入编码。
 
-目录结构、开发环境、Git 与编码约定见 [CONVENTION.md](CONVENTION.md)（中文）及其英文镜像 [AGENTS.md](AGENTS.md)。
+## 项目文档
+
+| 文档 | 说明 |
+| --- | --- |
+| [CONVENTION.md](CONVENTION.md) / [AGENTS.md](AGENTS.md) | 目录结构、开发环境、Git 规范、前后端约定与人机协作边界（中/英镜像） |
+| [docs/SRS.md](docs/SRS.md) | 软件需求规格说明书（`FV-SRS-001 v1.0`），含 27 份 UML 模型与追踪矩阵 |
+| [docs/PLAN.md](docs/PLAN.md) | 五人分工草案、鉴权落地清单、跨模块契约与依赖顺序 |
+| [docs/ADR.md](docs/ADR.md) | 架构决策记录（模块化单体选型依据与三阶段演进路径） |
+| [docs/Software-Design-Specification.md](docs/Software-Design-Specification.md) | 概要设计规约（总体架构、19 表数据库设计、索引、部署与安全机制） |
+| [docs/API-Contract.md](docs/API-Contract.md) | 后端 API 契约文档（统一信封、错误码分段、各域接口与验证清单） |

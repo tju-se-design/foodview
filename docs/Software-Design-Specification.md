@@ -14,7 +14,7 @@
 
 ### 1.1 编写目的
 
-本规约面向食见（FoodView）后端开发、前端开发、测试与课程评审人员，将需求规约（`FV-SRS-001 v1.0`）中的 24 条 P0 需求、3 条 P1 需求及非功能指标（`NFR-501 ~ NFR-506`）转化为可落地的总体架构、技术选型、模块契约、数据库表结构、部署视图与横切安全机制设计。
+本规约面向食见（FoodView）后端开发、前端开发、测试与课程评审人员，将需求规约（`FV-SRS-001 v1.0`）中的 24 条 P0 需求、3 条 P1 需求及非功能指标（`NFR-501 ~ NFR-509`）转化为可落地的总体架构、技术选型、模块契约、数据库表结构、部署视图与横切安全机制设计。
 
 关于为何采用模块化单体而非微服务架构，见 [ADR.md](ADR.md)；具体 HTTP 接口路径、入参出参字段与错误码契约，见 [API-Contract.md](API-Contract.md)。本文聚焦系统结构、数据模型与运行时机制，不重复展开架构路线辩论与逐接口 JSON 报文。
 
@@ -41,13 +41,13 @@
 | 层次 | 选型方案 | 版本 / 形态 | 现状 | 选型依据与关键约束 |
 | --- | --- | --- | --- | --- |
 | **多端前端框架** | uni-app（Vue 3 + Vite + TypeScript） | Vue `3.4.21` / Vite `5.2.8` / TS `4.9.4` / pnpm `12` | 已落地 | 一套代码同时输出 H5（移动端 + PC 宽屏）与微信小程序，契合学生移动端高频评价与食堂/校方管理员 PC 宽屏看板的双重场景；`@dcloudio/*`、`vite`、`typescript`、`vue-tsc` 锁定模板套装，避免单包升级破坏编译。 |
-| **前端状态与样式** | Pinia + 纯 CSS（`rpx` + `@media`） | Pinia `3.0.3` | 已落地 | 轻量维护登录态与角色视图；通过 `rpx` 适配移动端、通过 `@media` 断点适配 PC 管理视图；暂不引入重型 UI 组件库以控制微信小程序主包 `<= 2MB`（`NFR-502`），超限页面放入 `subPackages`。 |
+| **前端状态与样式** | Pinia + 纯 CSS（`rpx` + `@media`） | Pinia `3.0.3` | 已落地 | 轻量维护登录态与角色视图；通过 `rpx` 适配移动端、通过 `@media` 断点适配 PC 管理视图；暂不引入重型 UI 组件库以控制微信小程序主包 `<= 2MB`（`SRS C1`），超限页面放入 `subPackages`。 |
 | **前端网络层** | 自封装 `src/request/index.ts` | 基于 `uni.request` | 已落地（待补鉴权拦截） | 页面严禁直调 `uni.request` 或 DOM API；H5 使用相对路径 `/api` 规避硬编码主机名，小程序通过 `VITE_API_BASE` 指向已备案 HTTPS 域名。 |
 | **后端应用框架** | Java + Spring Boot（模块化单体） | JDK `25` / Spring Boot `4.1.2` / Maven `3.10` | 已落地 | 团队熟悉度高、生态完善；Boot 4.1 提供 `spring-boot-starter-webmvc` 与 `spring-boot-starter-flyway`，支持本地声明式事务与低成本单元测试；Maven 为唯一构建工具。 |
 | **认证与授权** | Spring Security + OAuth2 Resource Server（JWT） | `spring-boot-starter-security` + `oauth2-resource-server` | 已定型待编码（`PLAN.md`） | 使用 Spring 官方内置 `NimbusJwtEncoder` 签发与资源服务器验签，避免引入第三方 `jjwt` 维护风险；单 Token 7 天无状态简化前后端续期；数据范围不写进 Token，由 `DataScopeChecker` 实时查库防越权。 |
 | **数据访问与迁移** | MyBatis-Plus + Flyway | MyBatis-Plus `3.5.18` / Flyway | 已落地（迁移脚本待补） | 简单 CRUD 复用 `BaseMapper` 与分页插件，复杂聚合看板 SQL 落盘至 `resources/mapper/*.xml` 便于审查与调优；禁用 `ddl-auto`，所有表结构变更走递增 Flyway 脚本并坚持空库重放校验。 |
 | **关系型数据库** | MySQL（Docker 容器化） | MySQL `8.4`（`utf8mb4_0900_ai_ci`） | 已落地 | 支持高并发事务、复合索引与窗口/聚合查询；单库足以支撑 1 万学生 / 日均 5 万请求 / 峰值 100 QPS 的课程设计量级。 |
-| **外部集成点** | 微信开放平台 `jscode2session` | HTTPS 服务端调用 | 设计定型待对接 | 满足学生免填表微信授权登录（`FR-611`）；服务端使用 `code + appid + secret` 换取 `openid`，失败时清晰降级为访客只读态（`NFR-504`）。 |
+| **外部集成点** | 微信开放平台 `jscode2session` | HTTPS 服务端调用 | 设计定型待对接 | 满足学生免填表微信授权登录（`FR-611`）；服务端使用 `code + appid + secret` 换取 `openid`，失败或用户拒绝时清晰降级为访客只读态（`UC-601` 备选流 2a/2b、`SRS §3.3`）。 |
 | **异步消息中间件** | **RabbitMQ** | 演进组件（Phase 2） | 未引入（预留演进位） | 一期（100 QPS）采用 `@Scheduled` 扫表 + Spring `ApplicationEventPublisher` 处理 48h/72h 超时、7 天自动关闭与试供到期，避免 5 人团队维护 Broker 集群；待接入微信订阅消息异步推送、需要秒级精准延迟队列（TTL + 死信交换机 DLX）或演进微服务事件解耦时平滑引入。 |
 | **缓存与防刷** | **Redis** | 演进组件（Phase 2） | 未引入（预留演进位） | 一期 1 万学生规模下 MySQL 索引查询可满足 `P95 <= 500ms`；当看板重查询或高频投票出现热点压力时，引入 Redis 缓存菜品档案摘要与看板聚合结果，并提供滑动窗口限流。 |
 | **对象存储** | **阿里云 OSS（S3 兼容抽象）** | 演进组件（P1 `FR-218`） | 未引入（预留演进位） | 一期不将图片落盘至应用容器本地磁盘（防止容器重建丢图且难以多副本扩展）；实现 P1 附图评价时定义 `ObjectStorageService` 接口并接入 OSS 直传或服务端签名 URL。 |
@@ -94,8 +94,8 @@ com.foodview.<domain>
 
 1. **五维评价与问题条目同步建单流（`UC-201 / UC-204 / UC-205 / UC-206`）**：
    - 学生提交五维评分后，`FeedbackService` 先经 P2 校验 `stall_dish` 为在架状态，再在同一 `@Transactional` 事务中写入 `review`（由 `(student_id, stall_dish_id, review_date)` 唯一索引兜底同日唯一）、在勾选问题类型时写入 `feedback_ticket`（初始 `PENDING`）及首条 `ticket_log`。
-   - 档口员工或食堂管理员受理/处理/回复/拒绝问题条目时，前置经 `DataScopeChecker` 实时查库核对 `bound_stall_id / bound_canteen_id`；写库通过 `UPDATE feedback_ticket ... WHERE id=? AND status=? AND version=?` 乐观锁实现“首位受理人锁定”并发控制，防止两人同时受理覆盖。
-   - **食堂管理员拒绝例外（`FR-215`）**：当 `status IN ('PENDING', 'ACCEPTED')` 时，本食堂管理员无需是原 `handler_id` 即可执行拒绝（必填学生可见 `reject_reason`），但一旦进入 `PROCESSING` 则不可再拒绝。状态落库后同步调用 P1 `NotificationService.notify(...)` 写入学生站内通知。
+   - 档口员工或食堂管理员受理、开始处理并回复问题条目（仅 `PROCESSING -> REPLIED`，不允许从 `ACCEPTED` 跳过 `PROCESSING` 直接回复），前置经 `DataScopeChecker` 实时查库核对 `bound_stall_id / bound_canteen_id`；写库通过 `UPDATE feedback_ticket ... WHERE id=? AND status=? AND version=?` 乐观锁实现“首位受理人锁定”并发控制，防止两人同时受理覆盖。
+   - **食堂管理员拒绝例外（`FR-215 / UC-205`）**：**仅本食堂管理员**可执行拒绝（档口员工无权拒绝）；当 `status IN ('PENDING', 'ACCEPTED')` 时，本食堂管理员无需是原 `handler_id` 即可执行拒绝（必填学生可见 `reject_reason`），但一旦进入 `PROCESSING` 则不可再拒绝。状态落库后同步调用 P1 `NotificationService.notify(...)` 写入学生站内通知。
 2. **试供全生命周期与跨模块状态同步流（`UC-304 ~ UC-307`）**：
    - 食堂管理员发起试供（硬约束 `1 <= days <= 14`）时，`CoCreationService` 写入 `trial_supply(IN_PROGRESS)`，并在同一本地事务内调用 P2 `DishSupplyService.startTrialSupply(stallDishId)` 将**仅该档口**的 `stall_dish.supply_status` 切换为 `TRIAL_LIMITED`（不影响其他档口同名菜品）。
    - `@Scheduled` 定时任务每 5 分钟扫描 `status = 'IN_PROGRESS' AND end_at <= NOW()` 的试供记录，调用 P2 `finishTrialOffShelf(stallDishId)` 仅下架该档口菜品、置试供为 `ENDED` 并保留历史排名数据（规则：按 `dish_archive` 级想尝票数优先，同票按试供定向反馈五维均分排序）。未来引入 RabbitMQ 后，可将到期触发迁移至延迟队列以消除 5 分钟轮询延迟。
@@ -107,7 +107,7 @@ com.foodview.<domain>
 
 ### 4.1 实体关系模型（ER 图）
 
-数据库名统一为 `foodview`，字符集 `utf8mb4`、排序规则 `utf8mb4_0900_ai_ci`，时区统一 `Asia/Shanghai`。全库共 19 张核心业务表，与需求分析核心领域类图（`docs/models/dish-domain.puml`）一一映射，并按负责人拆分为 `V2__account.sql ~ V5__cocreation.sql`（`V6__analytics.sql` 用于补充分析型复合索引与演示基准脚本）：
+数据库名统一为 `foodview`，字符集 `utf8mb4`、排序规则 `utf8mb4_0900_ai_ci`，时区统一 `Asia/Shanghai`。全库共 19 张核心业务表，与需求分析核心领域类图（`docs/models/dish-domain.puml`）一一映射，按 `docs/PLAN.md` 约定从 `V2__account.sql` 起按负责人拆分为 `V2__account.sql ~ V5__cocreation.sql`（`V1` 预留基线位，`V6__analytics.sql` 用于补充分析型复合索引与演示基准脚本）：
 
 ![食见 FoodView 数据库核心 ER 图](assets/sds/database-er.png)
 
@@ -144,7 +144,7 @@ com.foodview.<domain>
 | --- | --- | --- | --- |
 | `review` | `id`, `student_id`, `stall_dish_id`, `dish_archive_id`（冗余加速聚合）, `review_date`（DATE）, `taste_score`, `price_score`, `portion_score`, `supply_score`, `hygiene_score`（均 TINYINT 1~5）, `content`（VARCHAR 1000）, `problem_types`（JSON 数组）, `is_edited`（TINYINT DEFAULT 0）, `visibility_status`（`VISIBLE`/`HIDDEN_BY_REPORT`/`DELETED_BY_USER`）, `created_at`, `updated_at` | PK: `id`<br>UK: `uk_review_student_dish_date (student_id, stall_dish_id, review_date)`<br>逻辑 FK: `student_id -> account.id`, `stall_dish_id -> stall_dish.id` | 五维评分全部必填（`CHECK 1..5` + 应用层校验）；同学生同档口同菜品同日仅 1 条（`FR-213`）；编辑后置 `is_edited=1`；删除后置 `DELETED_BY_USER` 并解除问题条目外键引用。 |
 | `review_image` | `id`, `review_id`, `image_url`（VARCHAR 512）, `sort_order`（TINYINT）, `created_at` | PK: `id`<br>逻辑 FK: `review_id -> review.id` | P1 需求 `FR-218` 预留表，单条评价最多 3 张附图；OSS 接入前不产生写入。 |
-| `feedback_ticket` | `id`, `review_id`（BIGINT 可空）, `stall_dish_id`, `stall_id`, `canteen_id`（冗余加速权限与看板）, `author_id`, `problem_types`（JSON）, `status`（`PENDING`/`ACCEPTED`/`PROCESSING`/`REPLIED`/`CLOSED`/`REJECTED`）, `handler_id`（BIGINT 可空）, `submitted_at`, `accepted_at`, `first_replied_at`, `closed_at`, `reply_content`（VARCHAR 1000）, `reject_reason`（VARCHAR 500）, `is_escalated`（TINYINT DEFAULT 0）, `version`（INT DEFAULT 0）, `created_at`, `updated_at` | PK: `id`<br>UK: `uk_ticket_review (review_id)`（MySQL 允许多个 NULL，删评解绑后置 NULL 不冲突）<br>逻辑 FK: `review_id -> review.id`, `stall_id -> stall.id`, `author_id -> account.id`, `handler_id -> account.id` | 不可逆 6 态机；`version` 乐观锁保护受理锁定与状态迁移；48h 受理超时由 `status='PENDING' AND submitted_at <= NOW()-48h` 判定，72h 首次回复超时由 `status IN ('ACCEPTED','PROCESSING') AND accepted_at <= NOW()-72h` 判定（进入处理中不重置计时）。 |
+| `feedback_ticket` | `id`, `review_id`（BIGINT 可空）, `stall_dish_id`, `stall_id`, `canteen_id`（冗余加速权限与看板）, `author_id`, `problem_types`（JSON）, `status`（`PENDING`/`ACCEPTED`/`PROCESSING`/`REPLIED`/`CLOSED`/`REJECTED`）, `handler_id`（BIGINT 可空）, `submitted_at`, `accepted_at`, `first_replied_at`, `closed_at`, `reply_content`（VARCHAR 1000）, `reject_reason`（VARCHAR 500）, `is_escalated`（TINYINT DEFAULT 0）, `version`（INT DEFAULT 0）, `created_at`, `updated_at` | PK: `id`<br>UK: `uk_ticket_review (review_id)`（MySQL 允许多个 NULL，删评解绑后置 NULL 不冲突）<br>逻辑 FK: `review_id -> review.id`, `stall_id -> stall.id`, `author_id -> account.id`, `handler_id -> account.id` | 不可逆 6 态机；`version` 乐观锁保护受理锁定与状态迁移；按 `NFR-503` 严格“超过”口径，48h 受理超时由 `status='PENDING' AND submitted_at < NOW() - INTERVAL 48 HOUR` 判定，72h 首次回复超时由 `status IN ('ACCEPTED','PROCESSING') AND accepted_at < NOW() - INTERVAL 72 HOUR` 判定（刚满时限不算超时，进入处理中不重置计时）。 |
 | `ticket_log` | `id`, `ticket_id`, `from_status`, `to_status`, `operator_id`, `public_note`（VARCHAR 500）, `internal_remark`（VARCHAR 500）, `created_at` | PK: `id`<br>逻辑 FK: `ticket_id -> feedback_ticket.id`, `operator_id -> account.id` | 每次状态流转必写一条追加记录；`internal_remark` 严禁向学生/访客 DTO 序列化返回（`NFR-506`）。 |
 | `ticket_supervision` | `id`, `ticket_id`, `supervisor_id`, `overdue_stage`（`ACCEPT_48H`/`REPLY_72H`）, `note`（VARCHAR 500）, `supervised_at`, `created_at` | PK: `id`<br>逻辑 FK: `ticket_id -> feedback_ticket.id`, `supervisor_id -> account.id` | 仅校方管理员可写（`FR-216`），写入同时更新 `feedback_ticket.is_escalated = 1`，严禁篡改 `feedback_ticket.status` 或 `reply_content`。 |
 | `content_report` | `id`, `review_id`, `reporter_id`, `report_type`（`SPAM`/`ABUSE`/`OFF_TOPIC`/`FALSE_INFO`）, `report_desc`（VARCHAR 500）, `audit_status`（`PENDING`/`APPROVED_HIDE`/`REJECTED`）, `auditor_id`（BIGINT 可空）, `audit_reason`（VARCHAR 500）, `audited_at`, `created_at`, `updated_at` | PK: `id`<br>UK: `uk_report_review_reporter (review_id, reporter_id)`<br>逻辑 FK: `review_id -> review.id`, `reporter_id -> account.id`, `auditor_id -> account.id` | 防止同一学生重复恶意举报同一评价；运营审核通过（`APPROVED_HIDE`）时在事务内将 `review.visibility_status` 置为 `HIDDEN_BY_REPORT`。 |
@@ -156,7 +156,7 @@ com.foodview.<domain>
 | `want_vote` | `id`, `student_id`, `dish_archive_id`, `created_at` | PK: `id`<br>UK: `uk_want_vote (student_id, dish_archive_id)`<br>逻辑 FK: `student_id -> account.id`, `dish_archive_id -> dish_archive.id` | 每人每菜品档案最多一票，取消投票直接物理删除该行（`FR-321`）；绑定 `dish_archive_id` 避免跨档口重复计数。 |
 | `dish_proposal` | `id`, `student_id`, `expected_stall_id`（BIGINT 可空）, `proposed_name`（VARCHAR 64）, `description`（VARCHAR 500）, `review_status`（`PENDING`/`APPROVED`/`REJECTED`）, `reject_reason`（VARCHAR 500）, `auditor_id`（BIGINT 可空）, `audited_at`, `created_at`, `updated_at` | PK: `id`<br>逻辑 FK: `student_id -> account.id`, `expected_stall_id -> stall.id`, `auditor_id -> account.id` | 学生提交新品建议先进入 `PENDING`，仅平台运营审核通过（`APPROVED`）后对外公开并接受投票（`FR-322`）。 |
 | `proposal_vote` | `id`, `proposal_id`, `student_id`, `created_at` | PK: `id`<br>UK: `uk_proposal_vote (proposal_id, student_id)`<br>逻辑 FK: `proposal_id -> dish_proposal.id`, `student_id -> account.id` | 新品建议票独立于 `want_vote`，每人每条已通过的新品建议限投一票。 |
-| `trial_supply` | `id`, `stall_dish_id`, `dish_archive_id`（冗余加速排名）, `creator_id`, `start_at`, `end_at`, `description`（VARCHAR 500）, `status`（`IN_PROGRESS`/`ENDED`/`PROMOTED`）, `ended_at`, `promoted_at`, `created_at`, `updated_at` | PK: `id`<br>逻辑 FK: `stall_dish_id -> stall_dish.id`, `creator_id -> account.id` | 试供时长硬限制 `1 <= DATEDIFF(end_at, start_at) <= 14` 且同一 `stall_dish_id` 不可同时存在两条 `IN_PROGRESS` 试供（应用层加锁校验）。 |
+| `trial_supply` | `id`, `stall_dish_id`, `dish_archive_id`（冗余加速排名）, `creator_id`, `start_at`, `end_at`, `description`（VARCHAR 500）, `status`（`IN_PROGRESS`/`ENDED`/`PROMOTED`）, `ended_at`, `promoted_at`, `created_at`, `updated_at` | PK: `id`<br>逻辑 FK: `stall_dish_id -> stall_dish.id`, `creator_id -> account.id` | 试供时长硬限制 `start_at < end_at` 且持续时长在 `1 ~ 14 天`（`24 ~ 336 小时`，按精确时间戳校验，避免 `DATEDIFF` 忽略时分秒导致的边界误差），且同一 `stall_dish_id` 不可同时存在两条 `IN_PROGRESS` 试供（应用层加锁校验）。 |
 | `trial_feedback` | `id`, `trial_supply_id`, `student_id`, `taste_score`, `price_score`, `portion_score`, `supply_score`, `hygiene_score`（均 TINYINT 1~5）, `want_promote`（TINYINT 0/1）, `comment`（VARCHAR 500）, `created_at`, `updated_at` | PK: `id`<br>UK: `uk_trial_feedback (trial_supply_id, student_id)`<br>逻辑 FK: `trial_supply_id -> trial_supply.id`, `student_id -> account.id` | 每位学生在单次试供活动中限提交 1 条试供定向反馈（支持修改），不与常规 `review` 混表污染常规评分统计。 |
 
 ### 4.3 关键复合索引设计
@@ -199,8 +199,8 @@ com.foodview.<domain>
 
 1. **认证链路（Spring Security + OAuth2 Resource Server）**：
    - 学生端（微信小程序）：调用 `uni.login()` 获取临时 `code` -> 后端 `POST /api/auth/wechat-login` 调用微信 `jscode2session` 换取 `openid` -> 创建或查询 `account` -> `NimbusJwtEncoder` 签发 7 天无状态 JWT。
-   - H5 演示/开发测试登录：前端仅允许在 `#ifdef H5` 条件编译块中暴露，后端通过独立配置项 `foodview.auth.dev-login-enabled` 控制（生产环境默认 `false` 且微信小程序构建产物中完全剔除）。
-   - 内部账号（档口员工、食堂管理员、校方管理员、平台运营）：由平台运营在后台创建，密码经 `BCryptPasswordEncoder` 加盐哈希；首次登录检测到 `must_change_password = 1` 时限制仅可调用改密接口。
+   - H5 演示/开发测试登录：严格遵循 `UC-601` 备选流 2c 与 `docs/PLAN.md` 约束——前端仅在 `#ifdef H5` 且开发构建模式下暴露，**生产构建期彻底剔除，不得留作运行时配置开关**；后端仅在开发构建/本地 `dev` profile 下注册对应测试端点，生产打包严禁包含该入口。
+   - 内部账号（档口员工、食堂管理员、校方管理员、平台运营）：由平台运营在后台创建，密码经 `BCryptPasswordEncoder` 加盐哈希；表结构先预留 `must_change_password` 字段，完整首登改密流程待 `SRS §2.6` 补齐后落地。
    - **JWT 载荷极简原则**：仅携带 `sub`（`accountId`）、`role`、`jti` 与 `exp`，**严禁将 `bound_canteen_id`、`bound_stall_id` 或账号启用状态写入 Token**。
 2. **双层授权防越权**：
    - 第一层（角色粗粒度）：Controller 方法标注 `@PreAuthorize("hasAnyRole(...)")`；公开只读接口（访客可看内容）在 `SecurityFilterChain` 显式 `permitAll()`，其余写操作默认 `authenticated()`。
@@ -208,7 +208,7 @@ com.foodview.<domain>
 
 ### 6.2 统一异常处理与响应信封
 
-- **Controller 层异常**：`GlobalExceptionHandler`（`@RestControllerAdvice`）统一拦截并转换为 `{ "code": <int>, "message": "<string>", "data": null }`：
+- **Controller 层异常**：`GlobalExceptionHandler`（`@RestControllerAdvice`）统一拦截并转换为 `{ "code": <int>, "message": "<string>", "data": null }`（注：当前骨架 `GlobalExceptionHandler#handleBiz` 直接将 `errorCode.code()` 传给 `ResponseEntity.status(...)`，在引入 `1001 ~ 5999` 四位业务码前，须先将 `ErrorCode` 拆分为独立的 `httpStatus` 与业务 `code` 两字段）：
   - `BizException` -> 返回对应 `ErrorCode` 的业务码与语义化 HTTP 状态码（`400 / 401 / 403 / 404 / 409`）。
   - `MethodArgumentNotValidException` / `ConstraintViolationException` -> HTTP `400` + `ErrorCode.INVALID_PARAM`。
   - `NoResourceFoundException`（未匹配路由与未暴露 Actuator 路径）-> 独立映射为 HTTP `404`（防止落入兜底分支返回 `500`）。
@@ -222,7 +222,7 @@ com.foodview.<domain>
 | 同日重复提交五维评价、重复投想尝票/建议票、重复举报 | 数据库唯一索引（`UK`）兜底 + Service 层前置判重 | 捕获 `DuplicateKeyException` 转译为对应业务 `409` 错误码，不暴露底层 SQL 异常。 |
 | 两名员工/管理员并发受理或修改同一问题条目 | `feedback_ticket.version` 乐观锁 + 条件更新 `WHERE id=? AND status=? AND version=?` | 受影响行数为 0 时抛出 `409`（`TICKET_CONFLICT`），提示刷新最新状态。 |
 | 评价带问题建单、改价写历史、试供改档口状态、运营合并菜品档案 | 单库 Spring `@Transactional(rollbackFor = Exception.class)` 本地 ACID 事务 | 任一步失败全部回滚，严禁出现“改了价没留历史”或“试供创建但档口状态未切换”的半成品状态。 |
-| 学生删除已有处理轨迹的评价 | 评价逻辑删除（`visibility_status='DELETED_BY_USER'`），同事务将 `feedback_ticket.review_id` 置 `NULL` | 既保留档口/校方已有的处理与督办历史，又避免原评价继续公开展示（`FR-213`）。 |
+| 学生删除带关联问题条目的评价 | 按 `UC-202b` 分情况处理：未进入处理流程的条目同步清理；处理中或已回复的条目逻辑删除评价（`visibility_status='DELETED_BY_USER'`），同事务将 `feedback_ticket.review_id` 置 `NULL` | 既清理无意义的待办，又保留档口/校方已有的处理与督办历史，避免原评价继续公开展示（`FR-213 / UC-202b`）。 |
 | 定时扫描到期试供/限时供应/7 天自动关闭 | 幂等条件更新（如 `WHERE status='IN_PROGRESS' AND end_at <= NOW()`） | 即使定时任务重入或重启重复执行，也不会重复下架或重复写入多条日志。 |
 
 ### 6.4 安全性与隐私脱敏（`NFR-506`）
@@ -231,7 +231,7 @@ com.foodview.<domain>
   - 评价公开 VO 仅输出 `authorNickname`，严禁输出 `studentId`、`wechatOpenid` 或真实身份字段。
   - 问题条目对外 VO（访客与其他学生）不可见 `replyContent`、`rejectReason` 与 `ticket_log`；学生本人仅可见 `public_note`、`reply_content`、`reject_reason`；`internal_remark` 仅在内部管理端 VO 出现；举报与审核记录对学生和访客完全不可见。
 - **输入校验与防注入**：所有请求体启用 Jakarta Validation（长度、枚举、`1~5` 评分范围、时间先后）；MyBatis-Plus 与 XML SQL 严禁使用 `${}` 拼接用户输入，统一使用 `#{}` 参数绑定防 SQL 注入；文本评价输出至 H5 时依靠 Vue 默认模板转义防 XSS，严禁使用 `v-html` 渲染用户内容。
-- **攻击面收敛**：Actuator 仅暴露 `health` 端点（`/api/actuator/health`），禁用 `env`、`beans`、`heapdump` 等敏感端点；生产环境关闭 Swagger UI 与 H5 测试登录开关。
+- **攻击面收敛**：Actuator 仅暴露 `health` 端点（`/api/actuator/health`），禁用 `env`、`beans`、`heapdump` 等敏感端点；生产构建关闭 Swagger UI 且在构建期彻底剔除 H5 测试登录入口。
 
 ### 6.5 可维护性与质量门禁
 
