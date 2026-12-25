@@ -1,0 +1,124 @@
+package com.foodview.account.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
+import com.foodview.account.dto.CreateInternalAccountDTO;
+import com.foodview.account.dto.UpdateAccountStatusDTO;
+import com.foodview.account.entity.AccountEntity;
+import com.foodview.account.entity.UserSessionEntity;
+import com.foodview.account.enums.AccountRole;
+import com.foodview.account.enums.AccountStatus;
+import com.foodview.account.enums.AccountType;
+import com.foodview.account.mapper.AccountMapper;
+import com.foodview.account.mapper.UserSessionMapper;
+import com.foodview.account.security.DataScopeChecker;
+import com.foodview.account.security.JwtService;
+import com.foodview.account.vo.AccountVO;
+import com.foodview.common.api.ErrorCode;
+import com.foodview.common.exception.BizException;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+
+@Service
+public class AdminAccountService {
+
+    private final AccountMapper accountMapper;
+    private final UserSessionMapper userSessionMapper;
+    private final PasswordEncoder passwordEncoder;
+    private final DataScopeChecker dataScopeChecker;
+
+    public AdminAccountService(
+            AccountMapper accountMapper,
+            UserSessionMapper userSessionMapper,
+            PasswordEncoder passwordEncoder,
+            DataScopeChecker dataScopeChecker
+    ) {
+        this.accountMapper = accountMapper;
+        this.userSessionMapper = userSessionMapper;
+        this.passwordEncoder = passwordEncoder;
+        this.dataScopeChecker = dataScopeChecker;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public AccountVO createInternalAccount(Long operatorId, CreateInternalAccountDTO dto) {
+        dataScopeChecker.assertOperator(operatorId);
+        validateRoleAndScope(dto.role(), dto.boundCanteenId(), dto.boundStallId());
+
+        String normalizedUsername = dto.username().trim();
+        Long existing = accountMapper.selectCount(
+                new LambdaQueryWrapper<AccountEntity>().eq(AccountEntity::getUsername, normalizedUsername)
+        );
+        if (existing != null && existing > 0) {
+            throw new BizException(ErrorCode.USERNAME_ALREADY_EXISTS);
+        }
+
+        AccountEntity entity = new AccountEntity();
+        entity.setAccountType(AccountType.INTERNAL.name());
+        entity.setRole(dto.role().name());
+        entity.setUsername(normalizedUsername);
+        entity.setPasswordHash(passwordEncoder.encode(dto.initPassword()));
+        entity.setMustChangePassword(true);
+        entity.setNickname(dto.nickname().trim());
+        entity.setBoundCanteenId(dto.boundCanteenId());
+        entity.setBoundStallId(dto.boundStallId());
+        entity.setStatus(AccountStatus.ACTIVE.name());
+
+        try {
+            accountMapper.insert(entity);
+        } catch (DuplicateKeyException ex) {
+            throw new BizException(ErrorCode.USERNAME_ALREADY_EXISTS);
+        }
+        return AccountVO.from(entity);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public AccountVO updateAccountStatus(Long operatorId, Long targetAccountId, UpdateAccountStatusDTO dto) {
+        dataScopeChecker.assertOperator(operatorId);
+        AccountEntity target = accountMapper.selectById(targetAccountId);
+        if (target == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "账号不存在");
+        }
+        if (operatorId.equals(targetAccountId) && dto.status() == AccountStatus.DISABLED) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "不能停用当前登录的运营账号");
+        }
+
+        target.setStatus(dto.status().name());
+        accountMapper.updateById(target);
+
+        if (dto.status() == AccountStatus.DISABLED) {
+            userSessionMapper.update(
+                    null,
+                    new UpdateWrapper<UserSessionEntity>()
+                            .eq("account_id", targetAccountId)
+                            .isNull("revoked_at")
+                            .set("revoked_at", LocalDateTime.now(JwtService.APP_ZONE))
+            );
+        }
+        return AccountVO.from(target);
+    }
+
+    private void validateRoleAndScope(AccountRole role, Long boundCanteenId, Long boundStallId) {
+        switch (role) {
+            case STUDENT -> throw new BizException(ErrorCode.INVALID_PARAM, "学生账号通过微信授权创建，不可在此分配");
+            case STALL_STAFF -> {
+                if (boundStallId == null || boundCanteenId == null) {
+                    throw new BizException(ErrorCode.INVALID_PARAM, "档口员工必须同时绑定所属食堂与档口");
+                }
+            }
+            case CANTEEN_ADMIN -> {
+                if (boundCanteenId == null || boundStallId != null) {
+                    throw new BizException(ErrorCode.INVALID_PARAM, "食堂管理员必须绑定所属食堂且不可绑定具体档口");
+                }
+            }
+            case SCHOOL_ADMIN, OPERATOR -> {
+                if (boundCanteenId != null || boundStallId != null) {
+                    throw new BizException(ErrorCode.INVALID_PARAM, "校方管理员与平台运营不可绑定具体食堂或档口");
+                }
+            }
+        }
+    }
+}

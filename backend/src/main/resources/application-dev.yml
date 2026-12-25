@@ -1,6 +1,15 @@
-# 本地开发配置。凭据默认值只对本地 MySQL 有效，部署时用环境变量覆盖。
+# 本地开发配置。凭据默认值只对本地 MySQL 与本地开发联调有效，生产部署由环境变量覆盖。
 spring:
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/foodview}
     username: ${DB_USERNAME:foodview}
     password: ${DB_PASSWORD:foodview}
+
+foodview:
+  jwt:
+    # local-only 开发默认值（>= 32 字节），生产必须通过环境变量 JWT_SECRET 注入强随机密钥
+    secret: ${JWT_SECRET:foodview-local-dev-jwt-secret-key-at-least-32-bytes-long}
+  wechat:
+    stub-enabled: ${WECHAT_STUB_ENABLED:true}
+  dev-login:
+    enabled: true

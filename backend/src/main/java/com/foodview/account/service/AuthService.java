@@ -1,0 +1,218 @@
+package com.foodview.account.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.foodview.account.dto.ChangePasswordDTO;
+import com.foodview.account.dto.DevLoginDTO;
+import com.foodview.account.dto.InternalLoginDTO;
+import com.foodview.account.dto.WeChatLoginDTO;
+import com.foodview.account.entity.AccountEntity;
+import com.foodview.account.entity.UserSessionEntity;
+import com.foodview.account.enums.AccountRole;
+import com.foodview.account.enums.AccountStatus;
+import com.foodview.account.enums.AccountType;
+import com.foodview.account.mapper.AccountMapper;
+import com.foodview.account.mapper.UserSessionMapper;
+import com.foodview.account.security.DataScopeChecker;
+import com.foodview.account.security.JwtService;
+import com.foodview.account.vo.AccountVO;
+import com.foodview.account.vo.LoginVO;
+import com.foodview.common.api.ErrorCode;
+import com.foodview.common.exception.BizException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.format.DateTimeFormatter;
+import java.util.Map;
+
+@Service
+public class AuthService {
+
+    private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    private static final Map<String, DevAccountSeed> DEV_SEEDS = Map.of(
+            "student_demo", new DevAccountSeed(AccountType.STUDENT, AccountRole.STUDENT, "食客同学", null, null),
+            "stall_demo", new DevAccountSeed(AccountType.INTERNAL, AccountRole.STALL_STAFF, "一食堂1号档员工", 1L, 1L),
+            "canteen_admin_demo", new DevAccountSeed(AccountType.INTERNAL, AccountRole.CANTEEN_ADMIN, "一食堂管理员", 1L, null),
+            "school_admin_demo", new DevAccountSeed(AccountType.INTERNAL, AccountRole.SCHOOL_ADMIN, "校方督办管理员", null, null),
+            "operator_demo", new DevAccountSeed(AccountType.INTERNAL, AccountRole.OPERATOR, "平台运营", null, null)
+    );
+
+    private final AccountMapper accountMapper;
+    private final UserSessionMapper userSessionMapper;
+    private final WeChatAuthClient weChatAuthClient;
+    private final JwtService jwtService;
+    private final PasswordEncoder passwordEncoder;
+    private final DataScopeChecker dataScopeChecker;
+
+    public AuthService(
+            AccountMapper accountMapper,
+            UserSessionMapper userSessionMapper,
+            WeChatAuthClient weChatAuthClient,
+            JwtService jwtService,
+            PasswordEncoder passwordEncoder,
+            DataScopeChecker dataScopeChecker
+    ) {
+        this.accountMapper = accountMapper;
+        this.userSessionMapper = userSessionMapper;
+        this.weChatAuthClient = weChatAuthClient;
+        this.jwtService = jwtService;
+        this.passwordEncoder = passwordEncoder;
+        this.dataScopeChecker = dataScopeChecker;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public LoginVO wechatLogin(WeChatLoginDTO dto) {
+        String openid = weChatAuthClient.exchangeOpenid(dto.code());
+        AccountEntity account = accountMapper.selectOne(
+                new LambdaQueryWrapper<AccountEntity>()
+                        .eq(AccountEntity::getWechatOpenid, openid)
+                        .last("LIMIT 1")
+        );
+        if (account == null) {
+            account = new AccountEntity();
+            account.setAccountType(AccountType.STUDENT.name());
+            account.setRole(AccountRole.STUDENT.name());
+            account.setWechatOpenid(openid);
+            account.setNickname(resolveNickname(dto.nickname(), openid));
+            account.setMustChangePassword(false);
+            account.setStatus(AccountStatus.ACTIVE.name());
+            accountMapper.insert(account);
+        } else {
+            assertAccountActive(account);
+            if (dto.nickname() != null && !dto.nickname().isBlank() && !dto.nickname().equals(account.getNickname())) {
+                account.setNickname(dto.nickname().trim());
+                accountMapper.updateById(account);
+            }
+        }
+        return issueAndRecordSession(account, "MP_WEIXIN");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public LoginVO internalLogin(InternalLoginDTO dto) {
+        AccountEntity account = accountMapper.selectOne(
+                new LambdaQueryWrapper<AccountEntity>()
+                        .eq(AccountEntity::getUsername, dto.username().trim())
+                        .last("LIMIT 1")
+        );
+        if (account == null || account.getPasswordHash() == null
+                || !passwordEncoder.matches(dto.password(), account.getPasswordHash())) {
+            throw new BizException(ErrorCode.INVALID_CREDENTIALS);
+        }
+        assertAccountActive(account);
+        return issueAndRecordSession(account, "H5");
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public LoginVO devLogin(DevLoginDTO dto) {
+        String key = dto.mockAccountKey().trim();
+        DevAccountSeed seed = DEV_SEEDS.get(key);
+        if (seed == null) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "未知的测试账号标识: " + key);
+        }
+        AccountEntity account;
+        if (seed.accountType() == AccountType.STUDENT) {
+            String openid = "dev_mock_" + key;
+            account = accountMapper.selectOne(
+                    new LambdaQueryWrapper<AccountEntity>()
+                            .eq(AccountEntity::getWechatOpenid, openid)
+                            .last("LIMIT 1")
+            );
+            if (account == null) {
+                account = new AccountEntity();
+                account.setAccountType(AccountType.STUDENT.name());
+                account.setRole(AccountRole.STUDENT.name());
+                account.setWechatOpenid(openid);
+                account.setNickname(seed.nickname());
+                account.setMustChangePassword(false);
+                account.setStatus(AccountStatus.ACTIVE.name());
+                accountMapper.insert(account);
+            }
+        } else {
+            account = accountMapper.selectOne(
+                    new LambdaQueryWrapper<AccountEntity>()
+                            .eq(AccountEntity::getUsername, key)
+                            .last("LIMIT 1")
+            );
+            if (account == null) {
+                account = new AccountEntity();
+                account.setAccountType(AccountType.INTERNAL.name());
+                account.setRole(seed.role().name());
+                account.setUsername(key);
+                account.setPasswordHash(passwordEncoder.encode("DevPass#2026"));
+                account.setNickname(seed.nickname());
+                account.setBoundCanteenId(seed.boundCanteenId());
+                account.setBoundStallId(seed.boundStallId());
+                account.setMustChangePassword(false);
+                account.setStatus(AccountStatus.ACTIVE.name());
+                accountMapper.insert(account);
+            }
+        }
+        assertAccountActive(account);
+        return issueAndRecordSession(account, "H5");
+    }
+
+    public AccountVO getCurrentAccount(Long accountId, String jti) {
+        AccountEntity account = dataScopeChecker.requireActiveSession(accountId, jti);
+        return AccountVO.from(account);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void changePassword(Long accountId, ChangePasswordDTO dto) {
+        AccountEntity account = dataScopeChecker.requireActiveAccount(accountId);
+        if (!AccountType.INTERNAL.name().equals(account.getAccountType())) {
+            throw new BizException(ErrorCode.FORBIDDEN, "仅内部账号支持修改密码");
+        }
+        if (account.getPasswordHash() == null || !passwordEncoder.matches(dto.oldPassword(), account.getPasswordHash())) {
+            throw new BizException(ErrorCode.INVALID_CREDENTIALS, "原密码不正确");
+        }
+        if (dto.oldPassword().equals(dto.newPassword())) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "新密码不能与原密码相同");
+        }
+        account.setPasswordHash(passwordEncoder.encode(dto.newPassword()));
+        account.setMustChangePassword(false);
+        accountMapper.updateById(account);
+    }
+
+    private void assertAccountActive(AccountEntity account) {
+        if (!AccountStatus.ACTIVE.name().equals(account.getStatus())) {
+            throw new BizException(ErrorCode.ACCOUNT_DISABLED);
+        }
+    }
+
+    private LoginVO issueAndRecordSession(AccountEntity account, String clientType) {
+        AccountRole role = AccountRole.valueOf(account.getRole());
+        JwtService.IssuedToken issued = jwtService.issueToken(account.getId(), role);
+
+        UserSessionEntity session = new UserSessionEntity();
+        session.setAccountId(account.getId());
+        session.setJti(issued.jti());
+        session.setClientType(clientType);
+        session.setIssuedAt(issued.issuedAt());
+        session.setExpiredAt(issued.expiredAt());
+        userSessionMapper.insert(session);
+
+        return new LoginVO(
+                issued.token(),
+                issued.expiredAt().format(TIME_FORMATTER),
+                AccountVO.from(account)
+        );
+    }
+
+    private String resolveNickname(String requested, String openid) {
+        if (requested != null && !requested.isBlank()) {
+            return requested.trim();
+        }
+        String suffix = openid.length() > 4 ? openid.substring(openid.length() - 4) : openid;
+        return "食见同学_" + suffix;
+    }
+
+    private record DevAccountSeed(
+            AccountType accountType,
+            AccountRole role,
+            String nickname,
+            Long boundCanteenId,
+            Long boundStallId
+    ) {
+    }
+}

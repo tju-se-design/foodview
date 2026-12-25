@@ -3,6 +3,8 @@ spring:
     name: foodview-backend
   profiles:
     default: dev
+  jackson:
+    time-zone: Asia/Shanghai
 
 server:
   port: 8080
@@ -19,3 +21,15 @@ mybatis-plus:
   global-config:
     db-config:
       id-type: auto
+
+foodview:
+  jwt:
+    secret: ${JWT_SECRET:}
+    expiration-days: 7
+  wechat:
+    app-id: ${WECHAT_APP_ID:}
+    app-secret: ${WECHAT_APP_SECRET:}
+    api-base-url: https://api.weixin.qq.com
+    stub-enabled: false
+  dev-login:
+    enabled: false

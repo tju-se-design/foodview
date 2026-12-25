@@ -1,0 +1,63 @@
+package com.foodview.account.service;
+
+import com.foodview.account.security.FoodviewSecurityProperties;
+import com.foodview.common.api.ErrorCode;
+import com.foodview.common.exception.BizException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+
+import java.util.Map;
+
+@Component
+@ConditionalOnProperty(name = "foodview.wechat.stub-enabled", havingValue = "false", matchIfMissing = true)
+public class HttpWeChatAuthClient implements WeChatAuthClient {
+
+    private static final Logger log = LoggerFactory.getLogger(HttpWeChatAuthClient.class);
+
+    private final RestClient restClient;
+    private final FoodviewSecurityProperties.WeChat weChatProps;
+
+    public HttpWeChatAuthClient(FoodviewSecurityProperties properties) {
+        this.weChatProps = properties.wechat();
+        String baseUrl = (weChatProps == null || weChatProps.apiBaseUrl() == null || weChatProps.apiBaseUrl().isBlank())
+                ? "https://api.weixin.qq.com"
+                : weChatProps.apiBaseUrl();
+        this.restClient = RestClient.builder().baseUrl(baseUrl).build();
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public String exchangeOpenid(String code) {
+        if (weChatProps == null
+                || weChatProps.appId() == null || weChatProps.appId().isBlank()
+                || weChatProps.appSecret() == null || weChatProps.appSecret().isBlank()) {
+            log.warn("WeChat appId or appSecret is not configured");
+            throw new BizException(ErrorCode.WECHAT_LOGIN_FAILED, "微信登录服务未配置，请以访客身份浏览");
+        }
+        try {
+            Map<String, Object> resp = restClient.get()
+                    .uri(uriBuilder -> uriBuilder
+                            .path("/sns/jscode2session")
+                            .queryParam("appid", weChatProps.appId())
+                            .queryParam("secret", weChatProps.appSecret())
+                            .queryParam("js_code", code)
+                            .queryParam("grant_type", "authorization_code")
+                            .build())
+                    .retrieve()
+                    .body(Map.class);
+            if (resp == null || resp.get("openid") == null || resp.get("openid").toString().isBlank()) {
+                log.warn("WeChat jscode2session failed: errcode={}", resp == null ? "null" : resp.get("errcode"));
+                throw new BizException(ErrorCode.WECHAT_LOGIN_FAILED, "登录暂不可用");
+            }
+            return resp.get("openid").toString();
+        } catch (BizException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.warn("WeChat jscode2session request failed", ex);
+            throw new BizException(ErrorCode.WECHAT_LOGIN_FAILED, "登录暂不可用");
+        }
+    }
+}

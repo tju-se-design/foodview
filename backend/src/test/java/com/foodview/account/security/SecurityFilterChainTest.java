@@ -1,0 +1,108 @@
+package com.foodview.account.security;
+
+import com.foodview.account.controller.AdminAccountController;
+import com.foodview.account.controller.AuthController;
+import com.foodview.account.enums.AccountRole;
+import com.foodview.account.service.AdminAccountService;
+import com.foodview.account.service.AuthService;
+import com.foodview.account.vo.AccountVO;
+import com.foodview.common.exception.GlobalExceptionHandler;
+import com.foodview.common.web.PingController;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest(controllers = {PingController.class, AuthController.class, AdminAccountController.class})
+@Import({SecurityConfig.class, JwtService.class, GlobalExceptionHandler.class})
+@TestPropertySource(properties = {
+        "foodview.jwt.secret=security-slice-test-secret-key-at-least-32-bytes",
+        "foodview.jwt.expiration-days=7",
+        "foodview.dev-login.enabled=false"
+})
+class SecurityFilterChainTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private JwtService jwtService;
+
+    @MockitoBean
+    private AuthService authService;
+
+    @MockitoBean
+    private AdminAccountService adminAccountService;
+
+    @Test
+    void publicPingIsAccessibleWithoutToken() throws Exception {
+        mockMvc.perform(get("/ping"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.status").value("up"));
+    }
+
+    @Test
+    void protectedEndpointReturns401JsonEnvelopeWhenAnonymous() throws Exception {
+        mockMvc.perform(get("/auth/me"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(401))
+                .andExpect(jsonPath("$.message").value("请先登录"))
+                .andExpect(jsonPath("$.data").doesNotExist());
+    }
+
+    @Test
+    void validJwtPassesAuthenticationAndMapsRoleForPreAuthorize() throws Exception {
+        String studentToken = jwtService.issueToken(101L, AccountRole.STUDENT).token();
+        when(authService.getCurrentAccount(eq(101L), any())).thenReturn(
+                new AccountVO(101L, "STUDENT", "STUDENT", null, "食客小王", false, null, null, "ACTIVE")
+        );
+
+        mockMvc.perform(get("/auth/me").header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.nickname").value("食客小王"));
+
+        // 学生角色调用运营接口 -> 返回 HTTP 403 统一信封
+        mockMvc.perform(post("/admin/accounts")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"stall_u1\",\"initPassword\":\"Pass#1234\",\"role\":\"STALL_STAFF\",\"nickname\":\"窗口1\",\"boundCanteenId\":1,\"boundStallId\":1}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        // 运营角色携带有效 JWT 调用创建账号接口 -> 放行通过
+        String operatorToken = jwtService.issueToken(1L, AccountRole.OPERATOR).token();
+        when(adminAccountService.createInternalAccount(eq(1L), any())).thenReturn(
+                new AccountVO(55L, "INTERNAL", "STALL_STAFF", "stall_u1", "窗口1", true, 1L, 1L, "ACTIVE")
+        );
+        mockMvc.perform(post("/admin/accounts")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"stall_u1\",\"initPassword\":\"Pass#1234\",\"role\":\"STALL_STAFF\",\"nickname\":\"窗口1\",\"boundCanteenId\":1,\"boundStallId\":1}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.id").value(55));
+    }
+
+    @Test
+    void devLoginEndpointIsNotRegisteredOutsideDevProfile() throws Exception {
+        mockMvc.perform(post("/auth/dev-login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"mockAccountKey\":\"student_demo\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404));
+    }
+}
