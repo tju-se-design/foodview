@@ -66,5 +66,7 @@ cd frontend && pnpm dev:h5                # 浏览器 http://localhost:5173
 | [docs/SRS.md](docs/SRS.md) | 软件需求规格说明书（`FV-SRS-001 v1.0`），含 27 份 UML 模型与追踪矩阵 |
 | [docs/PLAN.md](docs/PLAN.md) | 五人分工草案、鉴权落地清单、跨模块契约与依赖顺序 |
 | [docs/ADR.md](docs/ADR.md) | 架构决策记录（模块化单体选型依据与三阶段演进路径） |
-| [docs/Software-Design-Specification.md](docs/Software-Design-Specification.md) | 概要设计规约（总体架构、19 表数据库设计、索引、部署与安全机制） |
-| [docs/API-Contract.md](docs/API-Contract.md) | 后端 API 契约文档（统一信封、错误码分段、各域接口与验证清单） |
+| [docs/Software-Design-Specification.md](docs/Software-Design-Specification.md) | 概要与详细设计规约（`FV-SDS-001 v1.1`，含总体架构、19 表数据库、UML 部署图、三大核心构件详细设计与评审单） |
+| [docs/API-Contract.md](docs/API-Contract.md) | 后端 API 契约文档（统一信封、错误码分段、55 个业务接口与验证清单） |
+| [docs/MILESTONES.md](docs/MILESTONES.md) | 迭代与 GitHub Milestone 规划（`v0.1 ~ v0.3` 垂直切片、演示画面标准、18 个挂载 Issue 与风险台账） |
+| [docs/TEST-PLAN.md](docs/TEST-PLAN.md) | 测试计划（四层测试策略、覆盖率声明、里程碑测试门禁、48 条可追溯核心用例与缺陷跟踪闭环） |
