@@ -1,24 +1,50 @@
 package com.foodview.common.api;
 
+import org.springframework.http.HttpStatus;
+
 /**
- * 业务错误码。目前码值与 HTTP 状态码同值，出现与 HTTP 语义不同的业务错误时再另起号段。
+ * 统一错误码。httpStatus 负责 HTTP 协议语义，code 负责响应体业务码，
+ * 通用码与 HTTP 状态同值，各业务域按 1xxx~5xxx 号段扩展。
  */
 public enum ErrorCode {
 
-    INVALID_PARAM(400, "参数不合法"),
-    NOT_FOUND(404, "资源不存在"),
-    INTERNAL_ERROR(500, "服务异常");
+    // 通用段
+    INVALID_PARAM(HttpStatus.BAD_REQUEST, "参数不合法"),
+    UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "请先登录"),
+    FORBIDDEN(HttpStatus.FORBIDDEN, "无权限访问"),
+    NOT_FOUND(HttpStatus.NOT_FOUND, "资源不存在"),
+    CONFLICT(HttpStatus.CONFLICT, "操作冲突"),
+    INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "服务异常"),
+    NOT_IMPLEMENTED(HttpStatus.NOT_IMPLEMENTED, "功能暂未启用"),
+
+    // 1xxx 账号与权限域（P1）
+    WECHAT_LOGIN_FAILED(1001, HttpStatus.BAD_GATEWAY, "登录暂不可用"),
+    INVALID_CREDENTIALS(1002, HttpStatus.UNAUTHORIZED, "账号或密码错误"),
+    ACCOUNT_DISABLED(1003, HttpStatus.FORBIDDEN, "账号已停用"),
+    MUST_CHANGE_PASSWORD(1004, HttpStatus.FORBIDDEN, "首次登录请先修改密码"),
+    USERNAME_ALREADY_EXISTS(1005, HttpStatus.CONFLICT, "用户名已存在"),
+    DATA_SCOPE_FORBIDDEN(1006, HttpStatus.FORBIDDEN, "无权操作该范围的数据");
 
     private final int code;
+    private final HttpStatus httpStatus;
     private final String message;
 
-    ErrorCode(int code, String message) {
+    ErrorCode(HttpStatus httpStatus, String message) {
+        this(httpStatus.value(), httpStatus, message);
+    }
+
+    ErrorCode(int code, HttpStatus httpStatus, String message) {
         this.code = code;
+        this.httpStatus = httpStatus;
         this.message = message;
     }
 
     public int code() {
         return code;
+    }
+
+    public HttpStatus httpStatus() {
+        return httpStatus;
     }
 
     public String message() {

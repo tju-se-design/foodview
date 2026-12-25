@@ -2,9 +2,13 @@ package com.foodview.common.exception;
 
 import com.foodview.common.api.ApiResponse;
 import com.foodview.common.api.ErrorCode;
+import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -22,7 +26,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BizException.class)
     public ResponseEntity<ApiResponse<Void>> handleBiz(BizException exception) {
         ErrorCode errorCode = exception.getErrorCode();
-        return ResponseEntity.status(errorCode.code())
+        return ResponseEntity.status(errorCode.httpStatus())
                 .body(ApiResponse.error(errorCode, exception.getMessage()));
     }
 
@@ -32,20 +36,50 @@ public class GlobalExceptionHandler {
                 .findFirst()
                 .map(GlobalExceptionHandler::describe)
                 .orElse(ErrorCode.INVALID_PARAM.message());
-        return ResponseEntity.status(ErrorCode.INVALID_PARAM.code())
+        return ResponseEntity.status(ErrorCode.INVALID_PARAM.httpStatus())
                 .body(ApiResponse.error(ErrorCode.INVALID_PARAM, message));
+    }
+
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleConstraintViolation(ConstraintViolationException exception) {
+        String message = exception.getConstraintViolations().stream()
+                .findFirst()
+                .map(v -> v.getPropertyPath() + ": " + v.getMessage())
+                .orElse(ErrorCode.INVALID_PARAM.message());
+        return ResponseEntity.status(ErrorCode.INVALID_PARAM.httpStatus())
+                .body(ApiResponse.error(ErrorCode.INVALID_PARAM, message));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnreadableBody(HttpMessageNotReadableException exception) {
+        return ResponseEntity.status(ErrorCode.INVALID_PARAM.httpStatus())
+                .body(ApiResponse.error(ErrorCode.INVALID_PARAM, "请求体格式不正确"));
+    }
+
+    @ExceptionHandler(AuthenticationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleAuthentication(AuthenticationException exception) {
+        return ResponseEntity.status(ErrorCode.UNAUTHORIZED.httpStatus())
+                .body(ApiResponse.error(ErrorCode.UNAUTHORIZED));
+    }
+
+    @ExceptionHandler(AccessDeniedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleAccessDenied(AccessDeniedException exception) {
+        return ResponseEntity.status(ErrorCode.FORBIDDEN.httpStatus())
+                .body(ApiResponse.error(ErrorCode.FORBIDDEN));
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ApiResponse<Void>> handleNoResource(NoResourceFoundException exception) {
-        return ResponseEntity.status(ErrorCode.NOT_FOUND.code()).body(ApiResponse.error(ErrorCode.NOT_FOUND));
+        return ResponseEntity.status(ErrorCode.NOT_FOUND.httpStatus())
+                .body(ApiResponse.error(ErrorCode.NOT_FOUND));
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Void>> handleOther(Exception exception) {
         log.error("未处理的异常", exception);
         ErrorCode errorCode = ErrorCode.INTERNAL_ERROR;
-        return ResponseEntity.status(errorCode.code()).body(ApiResponse.error(errorCode));
+        return ResponseEntity.status(errorCode.httpStatus())
+                .body(ApiResponse.error(errorCode));
     }
 
     private static String describe(FieldError error) {
