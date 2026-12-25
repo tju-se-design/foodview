@@ -45,6 +45,9 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: prod
       TZ: Asia/Shanghai
+      DB_URL: jdbc:mysql://mysql:3306/${DB_NAME:-foodview}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+      DB_USERNAME: ${DB_USERNAME:-foodview}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/${DB_NAME:-foodview}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
       SPRING_DATASOURCE_USERNAME: ${DB_USERNAME:-foodview}
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
