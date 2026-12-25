@@ -109,8 +109,10 @@ export function request<T>(
           resolve(body.data);
           return;
         }
-        // 严格区分 401 与 403：仅 401（未认证/凭证失效）清 token 回访客态，403 保留登录态
-        if (response.statusCode === 401 || body?.code === 401) {
+        // 严格区分 401（未认证/会话失效）与 403 / 1002（密码校验失败）：
+        // 仅真正的未认证或会话失效清 token 回访客态，改密输错原密码（code=1002）或 403 越权必须保留当前登录态
+        const isSessionInvalid = (response.statusCode === 401 && body?.code !== 1002) || body?.code === 401;
+        if (isSessionInvalid) {
           handleUnauthorizedOnce();
         }
         reject(

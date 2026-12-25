@@ -59,7 +59,9 @@ public class DataScopeChecker {
     public AccountEntity assertStallAccess(Long accountId, Long targetStallId, Long targetCanteenId) {
         AccountEntity account = requireActiveAccount(accountId);
         if (AccountRole.STALL_STAFF.name().equals(account.getRole())) {
-            if (targetStallId != null && Objects.equals(account.getBoundStallId(), targetStallId)) {
+            boolean stallMatches = targetStallId != null && Objects.equals(account.getBoundStallId(), targetStallId);
+            boolean canteenMatches = targetCanteenId == null || Objects.equals(account.getBoundCanteenId(), targetCanteenId);
+            if (stallMatches && canteenMatches) {
                 return account;
             }
             throw new BizException(ErrorCode.DATA_SCOPE_FORBIDDEN);

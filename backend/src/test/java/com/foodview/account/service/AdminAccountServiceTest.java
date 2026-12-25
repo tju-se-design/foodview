@@ -45,7 +45,7 @@ class AdminAccountServiceTest {
         CreateInternalAccountDTO dto = new CreateInternalAccountDTO(
                 "stall_bad", "InitPass#2026", AccountRole.STALL_STAFF, "缺档口员工", 1L, null
         );
-        BizException ex = assertThrows(BizException.class, () -> service.createInternalAccount(1L, dto));
+        BizException ex = assertThrows(BizException.class, () -> service.createInternalAccount(1L, "jti-op", dto));
         assertEquals(ErrorCode.INVALID_PARAM, ex.getErrorCode());
     }
 
@@ -61,7 +61,7 @@ class AdminAccountServiceTest {
         CreateInternalAccountDTO dto = new CreateInternalAccountDTO(
                 "stall_ok", "InitPass#2026", AccountRole.STALL_STAFF, "二楼砂锅窗口", 1L, 8L
         );
-        AccountVO vo = service.createInternalAccount(1L, dto);
+        AccountVO vo = service.createInternalAccount(1L, "jti-op", dto);
 
         assertEquals(55L, vo.id());
         assertEquals("STALL_STAFF", vo.role());
@@ -77,7 +77,7 @@ class AdminAccountServiceTest {
         CreateInternalAccountDTO dto = new CreateInternalAccountDTO(
                 "dup_admin", "InitPass#2026", AccountRole.CANTEEN_ADMIN, "重复管理员", 1L, null
         );
-        BizException ex = assertThrows(BizException.class, () -> service.createInternalAccount(1L, dto));
+        BizException ex = assertThrows(BizException.class, () -> service.createInternalAccount(1L, "jti-op", dto));
         assertEquals(ErrorCode.USERNAME_ALREADY_EXISTS, ex.getErrorCode());
         assertEquals(409, ex.getErrorCode().httpStatus().value());
     }
@@ -90,7 +90,7 @@ class AdminAccountServiceTest {
         target.setStatus(AccountStatus.ACTIVE.name());
         when(accountMapper.selectById(60L)).thenReturn(target);
 
-        AccountVO vo = service.updateAccountStatus(1L, 60L, new UpdateAccountStatusDTO(AccountStatus.DISABLED));
+        AccountVO vo = service.updateAccountStatus(1L, "jti-op", 60L, new UpdateAccountStatusDTO(AccountStatus.DISABLED));
 
         assertEquals("DISABLED", vo.status());
         verify(accountMapper).updateById(target);

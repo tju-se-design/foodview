@@ -44,7 +44,8 @@ public class AdminAccountService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public AccountVO createInternalAccount(Long operatorId, CreateInternalAccountDTO dto) {
+    public AccountVO createInternalAccount(Long operatorId, String jti, CreateInternalAccountDTO dto) {
+        dataScopeChecker.requireActiveSession(operatorId, jti);
         dataScopeChecker.assertOperator(operatorId);
         validateRoleAndScope(dto.role(), dto.boundCanteenId(), dto.boundStallId());
 
@@ -76,7 +77,8 @@ public class AdminAccountService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public AccountVO updateAccountStatus(Long operatorId, Long targetAccountId, UpdateAccountStatusDTO dto) {
+    public AccountVO updateAccountStatus(Long operatorId, String jti, Long targetAccountId, UpdateAccountStatusDTO dto) {
+        dataScopeChecker.requireActiveSession(operatorId, jti);
         dataScopeChecker.assertOperator(operatorId);
         AccountEntity target = accountMapper.selectById(targetAccountId);
         if (target == null) {

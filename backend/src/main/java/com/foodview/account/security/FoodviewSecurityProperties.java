@@ -6,7 +6,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record FoodviewSecurityProperties(
         Jwt jwt,
         WeChat wechat,
-        DevLogin devLogin
+        DevLogin devLogin,
+        Bootstrap bootstrap
 ) {
     public record Jwt(String secret, long expirationDays) {
         public long effectiveExpirationDays() {
@@ -18,5 +19,8 @@ public record FoodviewSecurityProperties(
     }
 
     public record DevLogin(boolean enabled) {
+    }
+
+    public record Bootstrap(String operatorUsername, String operatorPassword, String operatorNickname) {
     }
 }

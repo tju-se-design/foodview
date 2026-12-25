@@ -5,6 +5,7 @@ spring:
     default: dev
   jackson:
     time-zone: Asia/Shanghai
+    date-format: yyyy-MM-dd HH:mm:ss
 
 server:
   port: 8080
@@ -33,3 +34,7 @@ foodview:
     stub-enabled: false
   dev-login:
     enabled: false
+  bootstrap:
+    operator-username: ${BOOTSTRAP_OPERATOR_USERNAME:}
+    operator-password: ${BOOTSTRAP_OPERATOR_PASSWORD:}
+    operator-nickname: ${BOOTSTRAP_OPERATOR_NICKNAME:平台运营}

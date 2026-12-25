@@ -30,7 +30,8 @@ public class NotificationController {
             @RequestParam(defaultValue = "1") long page,
             @RequestParam(defaultValue = "20") long size
     ) {
-        return ApiResponse.ok(notificationService.listMyNotifications(CurrentUser.accountId(jwt), isRead, page, size));
+        return ApiResponse.ok(notificationService.listMyNotifications(
+                CurrentUser.accountId(jwt), CurrentUser.jti(jwt), isRead, page, size));
     }
 
     @PatchMapping("/{id}/read")
@@ -38,7 +39,7 @@ public class NotificationController {
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable Long id
     ) {
-        notificationService.markRead(CurrentUser.accountId(jwt), id);
+        notificationService.markRead(CurrentUser.accountId(jwt), CurrentUser.jti(jwt), id);
         return ApiResponse.ok();
     }
 }

@@ -1,8 +1,7 @@
 package com.foodview.account.vo;
 
 import com.foodview.account.entity.NotificationEntity;
-
-import java.time.format.DateTimeFormatter;
+import com.foodview.account.security.JwtService;
 
 public record NotificationVO(
         Long id,
@@ -13,8 +12,6 @@ public record NotificationVO(
         boolean isRead,
         String createdAt
 ) {
-    private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-
     public static NotificationVO from(NotificationEntity entity) {
         return new NotificationVO(
                 entity.getId(),
@@ -23,7 +20,7 @@ public record NotificationVO(
                 entity.getTitle(),
                 entity.getContent(),
                 Boolean.TRUE.equals(entity.getIsRead()),
-                entity.getCreatedAt() == null ? null : entity.getCreatedAt().format(FORMATTER)
+                entity.getCreatedAt() == null ? null : entity.getCreatedAt().format(JwtService.TIME_FORMATTER)
         );
     }
 }

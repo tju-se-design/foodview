@@ -2,10 +2,14 @@ package com.foodview.account.security;
 
 import com.foodview.account.controller.AdminAccountController;
 import com.foodview.account.controller.AuthController;
+import com.foodview.account.controller.NotificationController;
 import com.foodview.account.enums.AccountRole;
 import com.foodview.account.service.AdminAccountService;
 import com.foodview.account.service.AuthService;
+import com.foodview.account.service.NotificationService;
 import com.foodview.account.vo.AccountVO;
+import com.foodview.common.api.ErrorCode;
+import com.foodview.common.exception.BizException;
 import com.foodview.common.exception.GlobalExceptionHandler;
 import com.foodview.common.web.PingController;
 import org.junit.jupiter.api.Test;
@@ -25,7 +29,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-@WebMvcTest(controllers = {PingController.class, AuthController.class, AdminAccountController.class})
+@WebMvcTest(controllers = {PingController.class, AuthController.class, AdminAccountController.class, NotificationController.class})
 @Import({SecurityConfig.class, JwtService.class, GlobalExceptionHandler.class})
 @TestPropertySource(properties = {
         "foodview.jwt.secret=security-slice-test-secret-key-at-least-32-bytes",
@@ -46,6 +50,9 @@ class SecurityFilterChainTest {
     @MockitoBean
     private AdminAccountService adminAccountService;
 
+    @MockitoBean
+    private NotificationService notificationService;
+
     @Test
     void publicPingIsAccessibleWithoutToken() throws Exception {
         mockMvc.perform(get("/ping"))
@@ -60,6 +67,24 @@ class SecurityFilterChainTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value(401))
                 .andExpect(jsonPath("$.message").value("请先登录"))
+                .andExpect(jsonPath("$.data").doesNotExist());
+
+        mockMvc.perform(get("/notifications"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(401));
+    }
+
+    @Test
+    void wechatLoginFailureReturnsStandardErrorEnvelopeForVisitorFallback() throws Exception {
+        when(authService.wechatLogin(any()))
+                .thenThrow(new BizException(ErrorCode.WECHAT_LOGIN_FAILED, "登录暂不可用"));
+
+        mockMvc.perform(post("/auth/wechat-login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"code\":\"bad_wx_code\"}"))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value(1001))
+                .andExpect(jsonPath("$.message").value("登录暂不可用"))
                 .andExpect(jsonPath("$.data").doesNotExist());
     }
 
@@ -85,7 +110,7 @@ class SecurityFilterChainTest {
 
         // 运营角色携带有效 JWT 调用创建账号接口 -> 放行通过
         String operatorToken = jwtService.issueToken(1L, AccountRole.OPERATOR).token();
-        when(adminAccountService.createInternalAccount(eq(1L), any())).thenReturn(
+        when(adminAccountService.createInternalAccount(eq(1L), any(), any())).thenReturn(
                 new AccountVO(55L, "INTERNAL", "STALL_STAFF", "stall_u1", "窗口1", true, 1L, 1L, "ACTIVE")
         );
         mockMvc.perform(post("/admin/accounts")

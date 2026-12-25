@@ -41,6 +41,19 @@
             {{ lastCreated.status === "ACTIVE" ? "立即停用账号" : "重新启用账号" }}
           </button>
         </view>
+
+        <view class="status-section">
+          <text class="section-subtitle">按账号 ID 启停已有账号</text>
+          <input v-model="manageAccountIdText" class="input" type="number" placeholder="目标账号 ID（正整数）" />
+          <view class="status-actions">
+            <button class="btn-danger" size="mini" :disabled="statusUpdating" @click="handleManageStatus('DISABLED')">
+              停用该账号
+            </button>
+            <button class="btn-secondary" size="mini" :disabled="statusUpdating" @click="handleManageStatus('ACTIVE')">
+              重新启用
+            </button>
+          </view>
+        </view>
       </view>
     </view>
   </view>
@@ -67,25 +80,47 @@ const form = reactive({
 });
 const canteenIdText = ref("");
 const stallIdText = ref("");
+const manageAccountIdText = ref("");
 const submitting = ref(false);
+const statusUpdating = ref(false);
 const lastCreated = ref<AccountInfo | null>(null);
+
+function parsePositiveInt(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const value = Number(trimmed);
+  return Number.isInteger(value) && value > 0 ? value : Number.NaN;
+}
 
 function onRoleChange(event: { detail: { value: string | number } }) {
   roleIndex.value = Number(event.detail.value);
 }
 
 async function handleCreate() {
+  const needCanteen = selectedRole.value === "STALL_STAFF" || selectedRole.value === "CANTEEN_ADMIN";
+  const needStall = selectedRole.value === "STALL_STAFF";
+  const canteenId = needCanteen ? parsePositiveInt(canteenIdText.value) : null;
+  const stallId = needStall ? parsePositiveInt(stallIdText.value) : null;
+  if (needCanteen && (!canteenId || Number.isNaN(canteenId))) {
+    uni.showToast({ title: "请填写有效的正整数食堂 ID", icon: "none" });
+    return;
+  }
+  if (needStall && (!stallId || Number.isNaN(stallId))) {
+    uni.showToast({ title: "请填写有效的正整数档口 ID", icon: "none" });
+    return;
+  }
+
   submitting.value = true;
   try {
-    const canteenId = canteenIdText.value.trim() ? Number(canteenIdText.value.trim()) : null;
-    const stallId = stallIdText.value.trim() ? Number(stallIdText.value.trim()) : null;
     const created = await createInternalAccount({
       username: form.username.trim(),
       initPassword: form.initPassword,
       nickname: form.nickname.trim(),
       role: selectedRole.value,
-      boundCanteenId: selectedRole.value === "STALL_STAFF" || selectedRole.value === "CANTEEN_ADMIN" ? canteenId : null,
-      boundStallId: selectedRole.value === "STALL_STAFF" ? stallId : null,
+      boundCanteenId: canteenId,
+      boundStallId: stallId,
     });
     lastCreated.value = created;
     uni.showToast({ title: "创建成功", icon: "success" });
@@ -93,6 +128,26 @@ async function handleCreate() {
     uni.showToast({ title: (err as Error).message || "创建失败", icon: "none" });
   } finally {
     submitting.value = false;
+  }
+}
+
+async function handleManageStatus(targetStatus: "ACTIVE" | "DISABLED") {
+  const accountId = parsePositiveInt(manageAccountIdText.value);
+  if (!accountId || Number.isNaN(accountId)) {
+    uni.showToast({ title: "请填写有效的正整数账号 ID", icon: "none" });
+    return;
+  }
+  statusUpdating.value = true;
+  try {
+    const updated = await updateAccountStatus(accountId, targetStatus);
+    if (lastCreated.value && lastCreated.value.id === updated.id) {
+      lastCreated.value = updated;
+    }
+    uni.showToast({ title: `账号 #${updated.id} 已切换为 ${updated.status}`, icon: "success" });
+  } catch (err) {
+    uni.showToast({ title: (err as Error).message || "操作失败", icon: "none" });
+  } finally {
+    statusUpdating.value = false;
   }
 }
 
@@ -197,6 +252,30 @@ async function toggleStatus() {
 .btn-danger {
   background-color: #dc2626;
   color: #ffffff;
+}
+
+.btn-secondary {
+  background-color: #0f766e;
+  color: #ffffff;
+}
+
+.status-section {
+  margin-top: 36rpx;
+  padding-top: 28rpx;
+  border-top: 2rpx solid #e2e8f0;
+}
+
+.section-subtitle {
+  display: block;
+  margin-bottom: 16rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.status-actions {
+  display: flex;
+  gap: 16rpx;
 }
 
 @media (min-width: 768px) {

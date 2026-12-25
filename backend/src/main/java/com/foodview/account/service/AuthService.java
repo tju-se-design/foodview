@@ -18,17 +18,15 @@ import com.foodview.account.vo.AccountVO;
 import com.foodview.account.vo.LoginVO;
 import com.foodview.common.api.ErrorCode;
 import com.foodview.common.exception.BizException;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.format.DateTimeFormatter;
 import java.util.Map;
 
 @Service
 public class AuthService {
-
-    private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private static final Map<String, DevAccountSeed> DEV_SEEDS = Map.of(
             "student_demo", new DevAccountSeed(AccountType.STUDENT, AccountRole.STUDENT, "食客同学", null, null),
@@ -70,14 +68,27 @@ public class AuthService {
                         .last("LIMIT 1")
         );
         if (account == null) {
-            account = new AccountEntity();
-            account.setAccountType(AccountType.STUDENT.name());
-            account.setRole(AccountRole.STUDENT.name());
-            account.setWechatOpenid(openid);
-            account.setNickname(resolveNickname(dto.nickname(), openid));
-            account.setMustChangePassword(false);
-            account.setStatus(AccountStatus.ACTIVE.name());
-            accountMapper.insert(account);
+            AccountEntity created = new AccountEntity();
+            created.setAccountType(AccountType.STUDENT.name());
+            created.setRole(AccountRole.STUDENT.name());
+            created.setWechatOpenid(openid);
+            created.setNickname(resolveNickname(dto.nickname(), openid));
+            created.setMustChangePassword(false);
+            created.setStatus(AccountStatus.ACTIVE.name());
+            try {
+                accountMapper.insert(created);
+                account = created;
+            } catch (DuplicateKeyException ex) {
+                account = accountMapper.selectOne(
+                        new LambdaQueryWrapper<AccountEntity>()
+                                .eq(AccountEntity::getWechatOpenid, openid)
+                                .last("LIMIT 1")
+                );
+                if (account == null) {
+                    throw ex;
+                }
+                assertAccountActive(account);
+            }
         } else {
             assertAccountActive(account);
             if (dto.nickname() != null && !dto.nickname().isBlank() && !dto.nickname().equals(account.getNickname())) {
@@ -119,14 +130,26 @@ public class AuthService {
                             .last("LIMIT 1")
             );
             if (account == null) {
-                account = new AccountEntity();
-                account.setAccountType(AccountType.STUDENT.name());
-                account.setRole(AccountRole.STUDENT.name());
-                account.setWechatOpenid(openid);
-                account.setNickname(seed.nickname());
-                account.setMustChangePassword(false);
-                account.setStatus(AccountStatus.ACTIVE.name());
-                accountMapper.insert(account);
+                AccountEntity created = new AccountEntity();
+                created.setAccountType(AccountType.STUDENT.name());
+                created.setRole(AccountRole.STUDENT.name());
+                created.setWechatOpenid(openid);
+                created.setNickname(seed.nickname());
+                created.setMustChangePassword(false);
+                created.setStatus(AccountStatus.ACTIVE.name());
+                try {
+                    accountMapper.insert(created);
+                    account = created;
+                } catch (DuplicateKeyException ex) {
+                    account = accountMapper.selectOne(
+                            new LambdaQueryWrapper<AccountEntity>()
+                                    .eq(AccountEntity::getWechatOpenid, openid)
+                                    .last("LIMIT 1")
+                    );
+                    if (account == null) {
+                        throw ex;
+                    }
+                }
             }
         } else {
             account = accountMapper.selectOne(
@@ -135,17 +158,29 @@ public class AuthService {
                             .last("LIMIT 1")
             );
             if (account == null) {
-                account = new AccountEntity();
-                account.setAccountType(AccountType.INTERNAL.name());
-                account.setRole(seed.role().name());
-                account.setUsername(key);
-                account.setPasswordHash(passwordEncoder.encode("DevPass#2026"));
-                account.setNickname(seed.nickname());
-                account.setBoundCanteenId(seed.boundCanteenId());
-                account.setBoundStallId(seed.boundStallId());
-                account.setMustChangePassword(false);
-                account.setStatus(AccountStatus.ACTIVE.name());
-                accountMapper.insert(account);
+                AccountEntity created = new AccountEntity();
+                created.setAccountType(AccountType.INTERNAL.name());
+                created.setRole(seed.role().name());
+                created.setUsername(key);
+                created.setPasswordHash(passwordEncoder.encode("DevPass#2026"));
+                created.setNickname(seed.nickname());
+                created.setBoundCanteenId(seed.boundCanteenId());
+                created.setBoundStallId(seed.boundStallId());
+                created.setMustChangePassword(false);
+                created.setStatus(AccountStatus.ACTIVE.name());
+                try {
+                    accountMapper.insert(created);
+                    account = created;
+                } catch (DuplicateKeyException ex) {
+                    account = accountMapper.selectOne(
+                            new LambdaQueryWrapper<AccountEntity>()
+                                    .eq(AccountEntity::getUsername, key)
+                                    .last("LIMIT 1")
+                    );
+                    if (account == null) {
+                        throw ex;
+                    }
+                }
             }
         }
         assertAccountActive(account);
@@ -158,8 +193,8 @@ public class AuthService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public void changePassword(Long accountId, ChangePasswordDTO dto) {
-        AccountEntity account = dataScopeChecker.requireActiveAccount(accountId);
+    public void changePassword(Long accountId, String jti, ChangePasswordDTO dto) {
+        AccountEntity account = dataScopeChecker.requireActiveSession(accountId, jti);
         if (!AccountType.INTERNAL.name().equals(account.getAccountType())) {
             throw new BizException(ErrorCode.FORBIDDEN, "仅内部账号支持修改密码");
         }
@@ -194,7 +229,7 @@ public class AuthService {
 
         return new LoginVO(
                 issued.token(),
-                issued.expiredAt().format(TIME_FORMATTER),
+                issued.expiredAt().format(JwtService.TIME_FORMATTER),
                 AccountVO.from(account)
         );
     }

@@ -13,6 +13,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
@@ -24,6 +25,7 @@ import java.util.UUID;
 public class JwtService {
 
     public static final ZoneId APP_ZONE = ZoneId.of("Asia/Shanghai");
+    public static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final JwtEncoder jwtEncoder;
     private final long expirationDays;

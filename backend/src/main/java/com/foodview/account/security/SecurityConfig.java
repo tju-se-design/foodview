@@ -45,12 +45,12 @@ public class SecurityConfig {
                         .accessDeniedHandler(accessDeniedHandler)
                 )
                 .authorizeHttpRequests(auth -> auth
-                        // 基础设施与认证入口
+                        // 基础设施与认证入口（/auth/dev-login 仅在 dev profile 注册，放行路径以便非 dev 环境直返 404，满足 TC-AUTH-06）
                         .requestMatchers(HttpMethod.GET, "/ping", "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/auth/wechat-login", "/auth/internal-login", "/auth/dev-login").permitAll()
                         // FR-512 访客与全员公开只读面
                         .requestMatchers(HttpMethod.GET,
-                                "/canteens", "/canteens/**",
+                                "/canteens", "/canteens/*",
                                 "/dishes/search", "/dishes/*/compare",
                                 "/stall-dishes/*", "/stall-dishes/*/reviews",
                                 "/proposals", "/co-creation/rankings"

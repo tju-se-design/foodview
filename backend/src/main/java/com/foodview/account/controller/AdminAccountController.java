@@ -33,7 +33,7 @@ public class AdminAccountController {
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody CreateInternalAccountDTO dto
     ) {
-        return ApiResponse.ok(adminAccountService.createInternalAccount(CurrentUser.accountId(jwt), dto));
+        return ApiResponse.ok(adminAccountService.createInternalAccount(CurrentUser.accountId(jwt), CurrentUser.jti(jwt), dto));
     }
 
     @PatchMapping("/{id}/status")
@@ -42,6 +42,6 @@ public class AdminAccountController {
             @PathVariable Long id,
             @Valid @RequestBody UpdateAccountStatusDTO dto
     ) {
-        return ApiResponse.ok(adminAccountService.updateAccountStatus(CurrentUser.accountId(jwt), id, dto));
+        return ApiResponse.ok(adminAccountService.updateAccountStatus(CurrentUser.accountId(jwt), CurrentUser.jti(jwt), id, dto));
     }
 }

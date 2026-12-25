@@ -17,6 +17,7 @@ import com.foodview.common.api.ErrorCode;
 import com.foodview.common.exception.BizException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
@@ -114,6 +115,33 @@ class AuthServiceTest {
     }
 
     @Test
+    void wechatLoginHandlesConcurrentFirstLoginIdempotently() {
+        AccountEntity existing = new AccountEntity();
+        existing.setId(102L);
+        existing.setAccountType(AccountType.STUDENT.name());
+        existing.setRole(AccountRole.STUDENT.name());
+        existing.setWechatOpenid("openid_race");
+        existing.setNickname("食见同学_race");
+        existing.setStatus(AccountStatus.ACTIVE.name());
+
+        when(weChatAuthClient.exchangeOpenid("wx_race")).thenReturn("openid_race");
+        when(accountMapper.selectOne(any())).thenReturn(null, existing);
+        when(accountMapper.insert(any(AccountEntity.class))).thenThrow(new DuplicateKeyException("dup openid"));
+        when(jwtService.issueToken(102L, AccountRole.STUDENT)).thenReturn(
+                new JwtService.IssuedToken(
+                        "jwt-token-102",
+                        "jti-102",
+                        LocalDateTime.of(2026, 12, 25, 12, 0, 0),
+                        LocalDateTime.of(2027, 1, 1, 12, 0, 0)
+                )
+        );
+
+        LoginVO vo = authService.wechatLogin(new WeChatLoginDTO("wx_race", null));
+        assertEquals(102L, vo.account().id());
+        assertEquals("jwt-token-102", vo.token());
+    }
+
+    @Test
     void changePasswordUpdatesBcryptHashAndClearsMustChangeFlag() {
         AccountEntity staff = new AccountEntity();
         staff.setId(30L);
@@ -122,9 +150,9 @@ class AuthServiceTest {
         staff.setPasswordHash(passwordEncoder.encode("OldPass#123"));
         staff.setMustChangePassword(true);
         staff.setStatus(AccountStatus.ACTIVE.name());
-        when(dataScopeChecker.requireActiveAccount(30L)).thenReturn(staff);
+        when(dataScopeChecker.requireActiveSession(30L, "jti-30")).thenReturn(staff);
 
-        authService.changePassword(30L, new ChangePasswordDTO("OldPass#123", "NewPass#456"));
+        authService.changePassword(30L, "jti-30", new ChangePasswordDTO("OldPass#123", "NewPass#456"));
 
         assertFalse(staff.getMustChangePassword());
         assertTrue(passwordEncoder.matches("NewPass#456", staff.getPasswordHash()));

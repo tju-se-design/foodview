@@ -44,7 +44,7 @@ public class AuthController {
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody ChangePasswordDTO dto
     ) {
-        authService.changePassword(CurrentUser.accountId(jwt), dto);
+        authService.changePassword(CurrentUser.accountId(jwt), CurrentUser.jti(jwt), dto);
         return ApiResponse.ok();
     }
 

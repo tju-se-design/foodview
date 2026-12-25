@@ -21,6 +21,9 @@ import java.util.List;
 @Service
 public class NotificationService {
 
+    private static final int MAX_TITLE_LENGTH = 120;
+    private static final int MAX_CONTENT_LENGTH = 500;
+
     private final NotificationMapper notificationMapper;
     private final DataScopeChecker dataScopeChecker;
 
@@ -38,14 +41,14 @@ public class NotificationService {
         entity.setReceiverId(receiverId);
         entity.setTicketId(ticketId);
         entity.setBizType(bizType.name());
-        entity.setTitle(title.trim());
-        entity.setContent(content == null ? "" : content.trim());
+        entity.setTitle(clamp(title.trim(), MAX_TITLE_LENGTH));
+        entity.setContent(content == null ? "" : clamp(content.trim(), MAX_CONTENT_LENGTH));
         entity.setIsRead(false);
         notificationMapper.insert(entity);
     }
 
-    public NotificationPageVO listMyNotifications(Long accountId, Boolean isRead, long page, long size) {
-        dataScopeChecker.requireActiveAccount(accountId);
+    public NotificationPageVO listMyNotifications(Long accountId, String jti, Boolean isRead, long page, long size) {
+        dataScopeChecker.requireActiveSession(accountId, jti);
         long safePage = Math.max(1L, page);
         long safeSize = Math.min(100L, Math.max(1L, size));
 
@@ -68,8 +71,8 @@ public class NotificationService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public void markRead(Long accountId, Long notificationId) {
-        dataScopeChecker.requireActiveAccount(accountId);
+    public void markRead(Long accountId, String jti, Long notificationId) {
+        dataScopeChecker.requireActiveSession(accountId, jti);
         NotificationEntity entity = notificationMapper.selectById(notificationId);
         if (entity == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "通知不存在");
@@ -81,5 +84,12 @@ public class NotificationService {
             entity.setIsRead(true);
             notificationMapper.updateById(entity);
         }
+    }
+
+    private static String clamp(String text, int maxLength) {
+        if (text.length() <= maxLength) {
+            return text;
+        }
+        return text.substring(0, maxLength - 3) + "...";
     }
 }

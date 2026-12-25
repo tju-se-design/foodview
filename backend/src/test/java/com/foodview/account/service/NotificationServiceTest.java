@@ -8,6 +8,7 @@ import com.foodview.common.api.ErrorCode;
 import com.foodview.common.exception.BizException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -31,9 +32,17 @@ class NotificationServiceTest {
     }
 
     @Test
-    void notifyPersistsUnreadNotificationRecord() {
-        service.notify(101L, 3042L, NotificationBizType.TICKET_REPLIED, "反馈已有回复", "档口已处理分量不足问题");
-        verify(notificationMapper).insert(any(NotificationEntity.class));
+    void notifyPersistsUnreadNotificationAndClampsOverlongFields() {
+        String overlongTitle = "标".repeat(150);
+        String overlongContent = "内".repeat(600);
+        service.notify(101L, 3042L, NotificationBizType.TICKET_REPLIED, overlongTitle, overlongContent);
+
+        ArgumentCaptor<NotificationEntity> captor = ArgumentCaptor.forClass(NotificationEntity.class);
+        verify(notificationMapper).insert(captor.capture());
+        assertEquals(120, captor.getValue().getTitle().length());
+        assertEquals(500, captor.getValue().getContent().length());
+        assertTrue(captor.getValue().getTitle().endsWith("..."));
+        assertTrue(captor.getValue().getContent().endsWith("..."));
     }
 
     @Test
@@ -44,10 +53,10 @@ class NotificationServiceTest {
         entity.setIsRead(false);
         when(notificationMapper.selectById(7L)).thenReturn(entity);
 
-        BizException ex = assertThrows(BizException.class, () -> service.markRead(202L, 7L));
+        BizException ex = assertThrows(BizException.class, () -> service.markRead(202L, "jti-202", 7L));
         assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
 
-        service.markRead(101L, 7L);
+        service.markRead(101L, "jti-101", 7L);
         assertTrue(entity.getIsRead());
         verify(notificationMapper).updateById(entity);
     }
