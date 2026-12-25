@@ -157,7 +157,7 @@ com.foodview.<domain>
 | `dish_proposal` | `id`, `student_id`, `expected_stall_id`（BIGINT 可空）, `proposed_name`（VARCHAR 64）, `description`（VARCHAR 500）, `review_status`（`PENDING`/`APPROVED`/`REJECTED`）, `reject_reason`（VARCHAR 500）, `auditor_id`（BIGINT 可空）, `audited_at`, `created_at`, `updated_at` | PK: `id`<br>逻辑 FK: `student_id -> account.id`, `expected_stall_id -> stall.id`, `auditor_id -> account.id` | 学生提交新品建议先进入 `PENDING`，仅平台运营审核通过（`APPROVED`）后对外公开并接受投票（`FR-322`）。 |
 | `proposal_vote` | `id`, `proposal_id`, `student_id`, `created_at` | PK: `id`<br>UK: `uk_proposal_vote (proposal_id, student_id)`<br>逻辑 FK: `proposal_id -> dish_proposal.id`, `student_id -> account.id` | 新品建议票独立于 `want_vote`，每人每条已通过的新品建议限投一票。 |
 | `trial_supply` | `id`, `stall_dish_id`, `dish_archive_id`（冗余加速排名）, `creator_id`, `start_at`, `end_at`, `description`（VARCHAR 500）, `status`（`IN_PROGRESS`/`ENDED`/`PROMOTED`）, `ended_at`, `promoted_at`, `created_at`, `updated_at` | PK: `id`<br>逻辑 FK: `stall_dish_id -> stall_dish.id`, `creator_id -> account.id` | 试供时长硬限制 `start_at < end_at` 且持续时长在 `1 ~ 14 天`（`24 ~ 336 小时`，按精确时间戳校验，避免 `DATEDIFF` 忽略时分秒导致的边界误差），且同一 `stall_dish_id` 不可同时存在两条 `IN_PROGRESS` 试供（应用层加锁校验）。 |
-| `trial_feedback` | `id`, `trial_supply_id`, `student_id`, `taste_score`, `price_score`, `portion_score`, `supply_score`, `hygiene_score`（均 TINYINT 1~5）, `want_promote`（TINYINT 0/1）, `comment`（VARCHAR 500）, `created_at`, `updated_at` | PK: `id`<br>UK: `uk_trial_feedback (trial_supply_id, student_id)`<br>逻辑 FK: `trial_supply_id -> trial_supply.id`, `student_id -> account.id` | 每位学生在单次试供活动中限提交 1 条试供定向反馈（支持修改），不与常规 `review` 混表污染常规评分统计。 |
+| `trial_feedback` | `id`, `trial_supply_id`, `student_id`, `taste_score`, `price_score`, `portion_score`, `supply_score`, `hygiene_score`（均 TINYINT 1~5）, `want_promote`（TINYINT 0/1）, `comment`（VARCHAR 500）, `created_at`, `updated_at` | PK: `id`<br>UK: `uk_trial_feedback (trial_supply_id, student_id)`<br>逻辑 FK: `trial_supply_id -> trial_supply.id`, `student_id -> account.id` | 每位学生在单次试供活动中限提交 1 条试供定向反馈（重复提交由 `UK` 兜底返回 `409 / 4005`，与 `API-Contract.md` 一致），不与常规 `review` 混表污染常规评分统计。 |
 
 ### 4.3 关键复合索引设计
 
@@ -273,10 +273,10 @@ com.foodview.<domain>
 | Service 方法契约 | 调用方 | 核心输入 | 预期输出 | 关键不变量与失败错误码 |
 | --- | --- | --- | --- | --- |
 | `ReviewService.createReview(studentId, cmd)` | `ReviewController` | `stallDishId`、五维星级（各 `1..5`）、`content`、可选 `problemTypes[]` | `reviewId`、关联 `ticketId`（可空）、最新五维均分摘要 | 先调 P2 校验 `stall_dish` 在架（下架/不存在返回 `404`）；同学生同档口菜品同日仅允许 1 条（`UK` 冲突转译 `409`）；勾选问题类型时必须在同一事务内建单并写首条 `ticket_log` |
-| `ReviewService.deleteReview(studentId, reviewId)` | `ReviewController` | `studentId`、`reviewId` | 删除结果摘要 | 仅作者本人可删（非作者 `403`）；按 `UC-202b` 分流：关联工单仍为 `PENDING` 时同步清理待办，已进入处理或已回复时将评价置 `DELETED_BY_USER` 并将 `feedback_ticket.review_id` 置 `NULL` |
+| `ReviewService.deleteReview(studentId, reviewId)` | `ReviewController` | `studentId`、`reviewId` | 删除结果摘要 | 仅作者本人可删（非作者 `403`）；按 `UC-202b` 分流：关联工单仍为 `PENDING`（未进入处理流程）时同步清理待办，已进入 `ACCEPTED / PROCESSING / REPLIED` 时将评价置 `DELETED_BY_USER` 并将 `feedback_ticket.review_id` 置 `NULL` 保留处理轨迹 |
 | `ReviewService.getRatingSummary(dishArchiveId / stallDishId)` | P2 / P4 / P5 | 菜品档案 ID 或档口菜品 ID | 五维均分、有效评价数 | 仅统计 `visibility_status = 'VISIBLE'` 的评价；对外提供唯一聚合口径，防止各域自写 SQL 造成统计偏差 |
-| `TicketWorkflowService.transit(operatorId, ticketId, action, payload)` | `TicketController` | 操作人、`ticketId`、动作（`ACCEPT`/`START`/`REPLY`/`REJECT`/`CLOSE`）、`version`、说明文本 | 更新后的工单 VO 与新 `version` | 前置经 P1 `DataScopeChecker` 校验归属与启用态；严格遵守六态迁移真值表与乐观锁 `version`；写入 `ticket_log` 并在回复/拒绝后调用 P1 `NotificationService.notify(...)` |
-| `TicketSupervisionService.supervise(schoolAdminId, ticketId, note)` | `TicketController` | 校方管理员 ID、`ticketId`、督办意见 | 督办记录 ID、`overdueStage` | 仅 `SCHOOL_ADMIN` 可调用；校验目标工单当前处于 48h 或 72h 超时态；仅追加 `ticket_supervision` 并置 `is_escalated = 1`，**严禁修改 `status` 或 `reply_content`** |
+| `TicketWorkflowService.transit(operatorId, ticketId, action, payload)` | `TicketController` | 操作人、`ticketId`、动作（`ACCEPT`/`PROCESS`/`REPLY`/`REJECT`/`CLOSE`，分别对应 `/accept` `/process` `/reply` `/reject` `/close`）、`version`、说明文本 | 更新后的工单 VO 与新 `version` | 前置经 P1 `DataScopeChecker` 校验归属与启用态；严格遵守六态迁移真值表与乐观锁 `version`；写入 `ticket_log` 并在回复/拒绝后调用 P1 `NotificationService.notify(...)` |
+| `TicketSupervisionService.supervise(schoolAdminId, ticketId, note)` | `TicketController` | 校方管理员 ID、`ticketId`、督办意见 | 督办记录 ID、`overdueStage` | 仅 `SCHOOL_ADMIN` 可调用；校验目标工单当前处于 48h 或 72h 超时态（未超时返回 `409 / 3006`）；仅追加 `ticket_supervision`、置 `is_escalated = 1` 并通知对应食堂管理员，**严禁修改 `status` 或 `reply_content`** |
 | `ReportModerationService.auditReport(operatorId, reportId, decision, reason)` | `ReportController` | 运营 ID、`reportId`、`APPROVED_HIDE`/`REJECTED`、审核理由 | 审核结果 | 仅 `OPERATOR` 可调用；审核通过时同事务将对应 `review.visibility_status` 置 `HIDDEN_BY_REPORT`，并通知举报人/记录审计轨迹 |
 
 #### 7.1.2 问题条目六态迁移真值表（不可逆状态机）
@@ -285,7 +285,7 @@ com.foodview.<domain>
 | --- | --- | --- | --- | --- |
 | `PENDING` | 受理（`ACCEPT`） | `ACCEPTED` | 本档口 `STALL_STAFF` 或本食堂 `CANTEEN_ADMIN` | 乐观锁写入 `handler_id = operatorId`、`accepted_at = NOW()`；并发抢单失败方返回 `409` |
 | `PENDING` | 拒绝（`REJECT`） | `REJECTED` | **仅本食堂 `CANTEEN_ADMIN`**（档口员工返回 `403`） | 必填学生可见 `reject_reason`；写 `ticket_log` 并站内通知学生 |
-| `ACCEPTED` | 开始处理（`START`） | `PROCESSING` | **仅原受理人**（`operatorId == handler_id`，否则 `403`） | 不重置 72h 回复超时基准时间（仍以 `accepted_at` 计） |
+| `ACCEPTED` | 开始处理（`PROCESS`） | `PROCESSING` | **仅原受理人**（`operatorId == handler_id`，否则 `403`） | 对应 `POST /api/feedback-tickets/{id}/process`；不重置 72h 回复超时基准时间（仍以 `accepted_at` 计） |
 | `ACCEPTED` | 拒绝（`REJECT`） | `REJECTED` | **仅本食堂 `CANTEEN_ADMIN`**（不受原 `handler_id` 锁定限制） | 满足 `FR-215` 拒绝例外；必填 `reject_reason` 并站内通知学生 |
 | `PROCESSING` | 拒绝（`REJECT`） | **禁止** | — | 已进入实质处理不可再拒绝，返回 `409` |
 | `PROCESSING` | 回复（`REPLY`） | `REPLIED` | **仅原受理人**（`operatorId == handler_id`） | 不允许从 `ACCEPTED` 跳过 `PROCESSING` 直接回复；必填非空 `reply_content`；记录 `first_replied_at` 并站内通知学生 |
