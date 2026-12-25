@@ -11,6 +11,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 保留必选检查名 backend：纯单元测试（无库快速反馈）+ JaCoCo 覆盖率报告
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -23,10 +24,62 @@ jobs:
           java-version: "25"
           cache: maven
 
-      # 现有测试不连数据库。以后加了需要库的用例，再给这个 job 加 services: mysql。
-      - name: Compile and test
+      - name: Compile, unit tests and JaCoCo report
         working-directory: backend
-        run: ./mvnw -B verify
+        run: ./mvnw -B -DskipITs verify
+
+      - name: Upload JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-jacoco-report
+          path: backend/target/site/jacoco
+          if-no-files-found: ignore
+
+  # 独立连库集成测试 job：全新空库 MySQL 8.4 + Flyway 迁移重放 + *IT 集成用例
+  backend-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: foodview
+          MYSQL_DATABASE: foodview
+          MYSQL_USER: foodview
+          MYSQL_PASSWORD: foodview
+          TZ: Asia/Shanghai
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pfoodview"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Run Flyway and MySQL integration tests
+        working-directory: backend
+        env:
+          DB_URL: jdbc:mysql://127.0.0.1:3306/foodview
+          DB_USERNAME: foodview
+          DB_PASSWORD: foodview
+        run: ./mvnw -B -DskipUTs=true verify
+
+      - name: Upload integration JaCoCo report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-jacoco-integration-report
+          path: backend/target/site/jacoco
+          if-no-files-found: ignore
 
   frontend:
     runs-on: ubuntu-latest
@@ -59,3 +112,22 @@ jobs:
       - name: Build WeChat mini program
         working-directory: frontend
         run: pnpm build:mp-weixin
+
+      - name: Verify production bundle security and mini-program size budget
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          if grep -R -E 'dev-login|student_demo' dist/build/h5 dist/build/mp-weixin; then
+            echo "ERROR: dev-login or demo account leaked into production build!" >&2
+            exit 1
+          fi
+          if grep -R -E 'method:[[:space:]]*["'\'']PATCH["'\'']' src dist/build/mp-weixin; then
+            echo "ERROR: unsupported HTTP PATCH found in frontend or mini-program bundle!" >&2
+            exit 1
+          fi
+          MP_BYTES="$(du -sb dist/build/mp-weixin | awk '{print $1}')"
+          echo "mp-weixin bundle size: ${MP_BYTES} bytes (limit: 2097152)"
+          if (( MP_BYTES > 2097152 )); then
+            echo "ERROR: mp-weixin bundle exceeds 2MB budget!" >&2
+            exit 1
+          fi
