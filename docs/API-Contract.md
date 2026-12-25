@@ -237,7 +237,7 @@
 | `GET` | `/api/stall-dishes/{stallDishId}/reviews` | 分页查看某档口菜品的公开评价列表（匿名昵称，不含内部备注与问题回复；菜品已下架时返回 `404`） | `VISITOR`（全部） | Query: `page`, `size` | `404`, `2003` |
 | `POST` | `/api/reviews` | 学生提交五维评价（若勾选 `problemTypes` 则同事务建 `feedback_ticket`） | `STUDENT` | `{ "stallDishId", "tasteScore", "priceScore", "portionScore", "supplyScore", "hygieneScore", "content", "problemTypes": ["PORTION_LESS"] }` | `400`, `401`, `3001` |
 | `PUT` | `/api/reviews/{id}` | 学生修改本人评价（置 `isEdited=true`；新增问题类型可补建单，不可撤销已建单） | 评价作者本人 | 同上评分与内容字段 | `403`, `404`, `3002` |
-| `DELETE` | `/api/reviews/{id}` | 学生删除本人评价（未进入处理流程的条目同步清理；处理中/已回复条目解除 `review_id` 关联并保留轨迹，见 `UC-202b`） | 评价作者本人 | Path: `id` | `403`, `404` |
+| `DELETE` | `/api/reviews/{id}` | 学生删除本人评价（未进入处理流程的 `PENDING` 条目同步清理；`ACCEPTED / PROCESSING / REPLIED / REJECTED / CLOSED` 条目解除 `review_id` 关联并保留问题条目与轨迹，见 `UC-202b`） | 评价作者本人 | Path: `id` | `403`, `404` |
 | `GET` | `/api/my/feedback-tickets` | 学生查看本人提交的问题条目列表、当前状态、回复/拒绝理由与公开轨迹（含菜品已下架条目） | `STUDENT` | Query: `status`, `page`, `size` | `401` |
 | `GET` | `/api/feedback-tickets/{id}` | 查看单条问题条目详情与流转轨迹（作者不含 `internalRemark`；非作者学生返回 `403`；内部角色按数据范围返回） | 问题作者本人 / 有权内部角色 | Path: `id` | `401`, `403`, `404`, `1006` |
 | `POST` | `/api/feedback-tickets/{id}/close` | 学生确认问题已解决并关闭（仅 `REPLIED -> CLOSED`） | 问题作者本人 | `{ "publicNote": "分量已改善" }` | `403`, `3003` |

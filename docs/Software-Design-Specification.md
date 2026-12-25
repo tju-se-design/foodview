@@ -239,7 +239,7 @@ com.foodview.<domain>
 | 同日重复提交五维评价、重复投想尝票/建议票、重复举报 | 数据库唯一索引（`UK`）兜底 + Service 层前置判重 | 捕获 `DuplicateKeyException` 转译为对应业务 `409` 错误码，不暴露底层 SQL 异常。 |
 | 两名员工/管理员并发受理或修改同一问题条目 | `feedback_ticket.version` 乐观锁 + 条件更新 `WHERE id=? AND status=? AND version=?` | 受影响行数为 0 时抛出 `409`（`TICKET_CONFLICT`），提示刷新最新状态。 |
 | 评价带问题建单、改价写历史、试供改档口状态、运营合并菜品档案 | 单库 Spring `@Transactional(rollbackFor = Exception.class)` 本地 ACID 事务 | 任一步失败全部回滚，严禁出现“改了价没留历史”或“试供创建但档口状态未切换”的半成品状态。 |
-| 学生删除带关联问题条目的评价 | 按 `UC-202b` 分情况处理：未进入处理流程的条目同步清理；处理中或已回复的条目逻辑删除评价（`visibility_status='DELETED_BY_USER'`），同事务将 `feedback_ticket.review_id` 置 `NULL` | 既清理无意义的待办，又保留档口/校方已有的处理与督办历史，避免原评价继续公开展示（`FR-213 / UC-202b`）。 |
+| 学生删除带关联问题条目的评价 | 按 `UC-202b` 分情况处理：未进入处理流程（`PENDING`）的条目同步清理；已受理、处理中、已回复、已拒绝或已关闭的条目（`ACCEPTED / PROCESSING / REPLIED / REJECTED / CLOSED`）逻辑删除评价（`visibility_status='DELETED_BY_USER'`），同事务将 `feedback_ticket.review_id` 置 `NULL` | 既清理无意义的待办，又保留档口/食堂/校方已有的处理、拒绝与督办历史，避免原评价继续公开展示（`FR-213 / UC-202b`）。 |
 | 定时扫描到期试供/限时供应/7 天自动关闭 | 幂等条件更新（如 `WHERE status='IN_PROGRESS' AND end_at <= NOW()`） | 即使定时任务重入或重启重复执行，也不会重复下架或重复写入多条日志。 |
 
 ### 6.4 安全性与隐私脱敏（`NFR-506`）
@@ -273,7 +273,7 @@ com.foodview.<domain>
 | Service 方法契约 | 调用方 | 核心输入 | 预期输出 | 关键不变量与失败错误码 |
 | --- | --- | --- | --- | --- |
 | `ReviewService.createReview(studentId, cmd)` | `ReviewController` | `stallDishId`、五维星级（各 `1..5`）、`content`、可选 `problemTypes[]` | `reviewId`、关联 `ticketId`（可空）、最新五维均分摘要 | 先调 P2 校验 `stall_dish` 在架（下架/不存在返回 `404`）；同学生同档口菜品同日仅允许 1 条（`UK` 冲突转译 `409`）；勾选问题类型时必须在同一事务内建单并写首条 `ticket_log` |
-| `ReviewService.deleteReview(studentId, reviewId)` | `ReviewController` | `studentId`、`reviewId` | 删除结果摘要 | 仅作者本人可删（非作者 `403`）；按 `UC-202b` 分流：关联工单仍为 `PENDING`（未进入处理流程）时同步清理待办，已进入 `ACCEPTED / PROCESSING / REPLIED` 时将评价置 `DELETED_BY_USER` 并将 `feedback_ticket.review_id` 置 `NULL` 保留处理轨迹 |
+| `ReviewService.deleteReview(studentId, reviewId)` | `ReviewController` | `studentId`、`reviewId` | 删除结果摘要 | 仅作者本人可删（非作者 `403`）；按 `UC-202b` 分流：关联工单仍为 `PENDING`（未进入处理流程）时同步清理待办，已进入 `ACCEPTED / PROCESSING / REPLIED / REJECTED / CLOSED` 时将评价置 `DELETED_BY_USER` 并将 `feedback_ticket.review_id` 置 `NULL` 保留问题条目与处理轨迹 |
 | `ReviewService.getRatingSummary(dishArchiveId / stallDishId)` | P2 / P4 / P5 | 菜品档案 ID 或档口菜品 ID | 五维均分、有效评价数 | 仅统计 `visibility_status = 'VISIBLE'` 的评价；对外提供唯一聚合口径，防止各域自写 SQL 造成统计偏差 |
 | `TicketWorkflowService.transit(operatorId, ticketId, action, payload)` | `TicketController` | 操作人、`ticketId`、动作（`ACCEPT`/`PROCESS`/`REPLY`/`REJECT`/`CLOSE`，分别对应 `/accept` `/process` `/reply` `/reject` `/close`）、`version`、说明文本 | 更新后的工单 VO 与新 `version` | 前置经 P1 `DataScopeChecker` 校验归属与启用态；严格遵守六态迁移真值表与乐观锁 `version`；写入 `ticket_log` 并在回复/拒绝后调用 P1 `NotificationService.notify(...)` |
 | `TicketSupervisionService.supervise(schoolAdminId, ticketId, note)` | `TicketController` | 校方管理员 ID、`ticketId`、督办意见 | 督办记录 ID、`overdueStage` | 仅 `SCHOOL_ADMIN` 可调用；校验目标工单当前处于 48h 或 72h 超时态（未超时返回 `409 / 3006`）；仅追加 `ticket_supervision`、置 `is_escalated = 1` 并通知对应食堂管理员，**严禁修改 `status` 或 `reply_content`** |

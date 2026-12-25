@@ -87,7 +87,7 @@
 | --- | --- | --- | --- | --- | --- |
 | `TC-FB-01` | `FR-211` / `UC-201` | 单元 + 集成 | 提交评价时缺少任意一维评分，或传入 `0` / `6` 越界星级 | 参数校验拦截返回 HTTP `400` + `INVALID_PARAM`，不写库 | `v0.1` |
 | `TC-FB-02` | `FR-211`、`FR-212`、`FR-214` / `UC-201`、`UC-203` | 集成 | 学生对在架菜品提交合法五维评分并勾选 `["PORTION_LESS"]`，随后调用 `GET /api/my/feedback-tickets` | 建评返 `200`，同事务生成 `review`、`feedback_ticket(PENDING)` 及首条 `ticket_log`，五维均分更新；“我的反馈”列表可见该 `PENDING` 条目 | `v0.1` |
-| `TC-FB-03` | `FR-213` / `UC-201` | 集成 | 同一学生在同一自然日对同一 `stall_dish_id` 提交第二条评价；对另一档口菜品提交评价 | 同档口菜品同日二次提交触发 `UK` 返 `409`（`3001`）；不同档口菜品提交成功返 `200` | `v0.1` |
+| `TC-FB-03` | `FR-213` / `UC-201` | 集成（含并发） | 同一学生在同一自然日对同一 `stall_dish_id` 串行二次提交以及并发提交两条相同评价；对另一档口菜品提交评价 | 同档口菜品同日二次提交或并发竞争均由 `UK` 兜底：仅 1 条评价与 1 条工单落库（评分不重复计入），竞争失败方返 `409`（`3001`）；不同档口菜品提交成功返 `200` | `v0.1` |
 | `TC-FB-04` | `FR-211` / `FR-105` | 集成 | 学生尝试对已下架（`OFF_SHELF`）的档口菜品提交评价 | 校验在架状态失败，返回 HTTP `404`（`2003 DISH_NOT_FOUND`），不生成评价与工单 | `v0.1` |
 | `TC-FB-05` | `FR-214` / `UC-204` | 集成（并发） | 两名本档口员工使用同一 `version=0` 并发调用 `POST /api/feedback-tickets/{id}/accept` | 乐观锁裁决：仅 1 人返回 `200`（`ACCEPTED`，`handler_id` 锁定，`version=1`），另一人返回 `409`（`3004`） | `v0.2` |
 | `TC-FB-06` | `FR-214` / `UC-204` | 单元 + 集成 | 受理人直接对 `ACCEPTED` 状态调用 `POST /api/feedback-tickets/{id}/reply`（跳过 `PROCESSING`）；另一名同档口员工尝试调用 `POST /api/feedback-tickets/{id}/process` | 跳步回复返回 `409`（`3003`）；非原 `handler_id` 调用 `/process` 返回 `403` | `v0.2` |
@@ -99,7 +99,7 @@
 | `TC-FB-12` | `NFR-503` | 单元（边界） | 48h 受理超时边界：分别构造 `submitted_at` 距今 `47:59:59`、`48:00:00`、`48:00:01` 的 `PENDING` 工单 | `47:59:59` 与 **`48:00:00` 均不算超时**；仅 `48:00:01` 判定为受理超时（严格 `<`） | `v0.2` |
 | `TC-FB-13` | `NFR-503` | 单元（边界） | 72h 首次回复超时边界：分别构造 `accepted_at` 距今 `72:00:00`（`ACCEPTED`）与 `72:00:01`（在 50h 时进入 `PROCESSING`） | `72:00:00` 不超时；`72:00:01`（即使中途转为 `PROCESSING`）判定为处理超时（进入处理中不重置计时） | `v0.2` |
 | `TC-FB-14` | `FR-216` / `UC-206` | 集成 | 校方管理员分别对**已超时**和**未超时**工单调用 `POST /api/feedback-tickets/{id}/supervise`；食堂管理员尝试调用督办 | 已超时调用返 `200`，写 `ticket_supervision`、置 `is_escalated=1` 并通知对应食堂管理员，**工单 `status` 与 `reply_content` 保持不变**；未超时返 `409`（`3006`）且不发通知；非校方调用返 `403` | `v0.2` |
-| `TC-FB-15` | `FR-213` / `UC-202a/b` | 集成 | 编辑评价（测 `is_edited=1`、无单补建 `PENDING` 单、取消勾选不撤销既有单）；分别删除关联 `PENDING` 与 `ACCEPTED / PROCESSING / REPLIED` 工单的评价 | 编辑按 `UC-202a` 正确补建且不撤既有单；删关联 `PENDING` 评价同步清理待办；删关联 `ACCEPTED / PROCESSING / REPLIED` 评价将评价置 `DELETED_BY_USER` 且 `feedback_ticket.review_id=NULL` 保留轨迹 | `v0.2` |
+| `TC-FB-15` | `FR-213` / `UC-202a/b` | 集成 | 编辑评价（测 `is_edited=1`、无单补建 `PENDING` 单、取消勾选不撤销既有单）；分别删除关联 `PENDING` 与 `ACCEPTED / PROCESSING / REPLIED / REJECTED / CLOSED` 工单的评价 | 编辑按 `UC-202a` 正确补建且不撤既有单；删关联 `PENDING` 评价同步清理待办；删关联 `ACCEPTED / PROCESSING / REPLIED / REJECTED / CLOSED` 评价将评价置 `DELETED_BY_USER` 且 `feedback_ticket.review_id=NULL` 保留问题条目与轨迹 | `v0.2` |
 | `TC-FB-16` | `FR-217` / `UC-207` | 集成 | 学生 A 举报评价（测同人二次举报防重 + 审核前原评价维持公开）；学生 B 举报同一评价（测合并审核队列）；运营审核 `APPROVED_HIDE` | 同人二次举报返 `409`（`3007`）；审核前原评价保持 `VISIBLE`；多人举报合并为同一待审对象；运营下架后置 `HIDDEN_BY_REPORT`，公开列表与五维均分即时剔除 | `v0.2` |
 
 ### 4.4 菜单共创、试供与转正（`cocreation/`）
@@ -147,7 +147,7 @@
 | 环境 | 运行形态 | 数据隔离策略 | 用途 |
 | --- | --- | --- | --- |
 | **本地开发/自测环境** | 宿主机 JDK 25 + Vite + Docker MySQL 8.4（`docker-compose.yml`） | 每次验证迁移前执行 `docker compose down -v && up -d` 空库重放 | 单元测试、接口联调、微信开发者工具验证 |
-| **GitHub Actions CI 环境** | `ubuntu-latest`（Temurin JDK 25 + Node 26 + pnpm 12.18.0） | 当前骨架阶段 `.github/workflows/ci.yml` 运行无库单元测试与双端构建；`v0.1` 引入数据库集成测试后，按 `ci.yml` 预留计划在 `backend` job 增加 `services: mysql:8.4` 容器支撑空库集成回归 | 每次 Push / PR 自动门禁 |
+| **GitHub Actions CI 环境** | `ubuntu-latest`（Temurin JDK 25 + Node 26 + pnpm 12.18.0） | 当前骨架阶段 `.github/workflows/ci.yml` 运行无库单元测试与双端构建；`v0.1` 引入数据库集成测试后，按 Issue #20 共识将**无库纯单元测试**与**带 `services: mysql:8.4` 容器的集成测试（含 Flyway 空库重放）**拆分为独立 CI job 分别执行 | 每次 Push / PR 自动门禁 |
 | **压测与生产演练环境** | 单机 Linux Docker Compose（Nginx + Backend + MySQL 8.4） | 预置 1 万学生量级可复现基准种子 SQL（仅含合成脱敏数据，严禁真实个人信息） | `UC-NFR-01` 性能压测、部署演练与答辩演示 |
 
 ### 5.2 缺陷分级与 GitHub 跟踪闭环
