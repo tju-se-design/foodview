@@ -95,6 +95,10 @@ class AccountFlywayIT {
 
     @DynamicPropertySource
     static void isolatedDatabase(DynamicPropertyRegistry registry) {
+        configureDatabase(registry, mysql);
+    }
+
+    static void configureDatabase(DynamicPropertyRegistry registry, MySQLContainer mysql) {
         // 连接及迁移均使用本次测试容器，避免继承开发库设置。
         for (String prefix : List.of("spring.datasource.", "spring.flyway.")) {
             registry.add(prefix + "url", mysql::getJdbcUrl);
