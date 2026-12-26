@@ -10,7 +10,10 @@ Thumbs.db
 # ---- 本地环境变量 / 密钥 ----
 .env
 .env.local
+.env.prod
+.env.*.local
 *.local
+!.env.prod.example
 
 # ---- 后端：Maven / Java ----
 backend/target/
