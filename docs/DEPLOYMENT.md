@@ -62,7 +62,7 @@ chmod 600 .env.prod
 - `MYSQL_ROOT_PASSWORD`、`DB_PASSWORD`
 - `JWT_SECRET`（长度须 `>= 32` 字节，未配置时后端拒绝启动）
 - `WECHAT_APP_ID`、`WECHAT_APP_SECRET`
-- `BOOTSTRAP_OPERATOR_USERNAME`、`BOOTSTRAP_OPERATOR_PASSWORD`（首次部署自动创建初始运营账号，首登后修改密码）
+- `BOOTSTRAP_OPERATOR_USERNAME`、`BOOTSTRAP_OPERATOR_PASSWORD`（首次部署引导创建运营账号，首次登录后必须改密。密码须为 8～64 个 UTF-16 代码单元，且 UTF-8 编码不超过 72 字节。超限时跳过创建并输出不含凭据的告警）
 
 ### 3.2 构建并启动服务
 
@@ -78,7 +78,9 @@ docker compose --env-file .env.prod -f docker-compose.prod.yml ps
 curl -fsS http://127.0.0.1/api/actuator/health
 
 # 2. 未暴露的 Actuator 端点应返回 404
-curl -i http://127.0.0.1/api/actuator/env
+for suffix in "" / /env /beans; do
+  test "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1/api/actuator$suffix")" = 404 || exit 1
+done
 
 # 3. 生产环境开发测试登录端点应返回 404（UC-601 2c / TC-AUTH-06）
 curl -i -X POST http://127.0.0.1/api/auth/dev-login \
@@ -117,7 +119,7 @@ DB_NAME=foodview EXPECTED_FLYWAY_VERSION=2 bash scripts/database.sh backup
 
 可将工作目录和上述命令写入运维账号的 cron，每天 03:30 执行。默认读取 `.env.prod` 和 `docker-compose.prod.yml`，可通过 `ENV_FILE` 和 `COMPOSE_FILE` 指定路径。默认备份根目录是 `/var/backups/foodview`，可用 `BACKUP_DIR` 覆盖。使用单库一致性快照，备份时避免 DDL 变更。需预留临时 SQL 解压和排序空间。
 
-每次生成独立目录。仅将含完整 `SHA256SUMS` 的目录视作备份完成。目录还含压缩数据、来源库名、预期迁移版本、表清单、逐表记录数及全部记录摘要。校验值用于检测误选和损坏，仍需限制备份访问并保留受保护的异机副本。日常备份保留至少 14 天，确认有较新可恢复副本后再按运维策略清理。应急快照独立保留。
+每次生成独立目录。仅将含完整 `SHA256SUMS` 的目录视作备份完成。目录还含压缩数据、来源库名、导出前后核对的实际迁移版本、表清单、逐表记录数及全部记录摘要。校验值用于检测误选和损坏，仍需限制备份访问并保留受保护的异机副本。日常备份保留至少 14 天，确认有较新可恢复副本后再按运维策略清理。应急快照独立保留。
 
 ### 5.2 隔离演练
 
@@ -139,9 +141,9 @@ DB_NAME=foodview EXPECTED_FLYWAY_VERSION=2 EXPECTED_MIN_ACCOUNTS=1 \
   bash scripts/database.sh restore /var/backups/foodview/替换为备份目录
 ```
 
-1. 脚本先运行隔离演练。校验失败会在停服前退出。
-2. 输入目标库名确认后停止后端，为当前库生成独立应急快照。快照失败会中止导入。
-3. 导入指定库并重新比对清单。导入或校验失败时保持后端停止。MySQL DDL 无法整批回滚，应由运维核对错误和应急快照后决定后续处理。若此前高版本失败迁移在目标库中遗留了备份里不存在的新建表，导入后的全库清单比对会主动报错阻断重启，须先在确认应急快照完整后清空重建目标库（或数据卷）再重新执行导入；当前 `check_schema` 校验覆盖 V2 账号域表，待 `v0.3` 整合 `V3~V6` 后按目标版本同步扩展。
+1. 脚本在停服前比对目标容器、当前库的 Flyway 版本与失败记录、账号下限和备份中的基础表清单，再隔离演练。版本不同、缺表或多表均中止，后端继续运行。需保证整个窗口内没有 DDL 变更。表名一致不保证列结构完全相同，须另行核对迁移历史。
+2. 输入库名确认后再次核对目标，停止后端，按当前库实际版本生成应急快照，在另一个隔离容器试恢复应急快照。预留两个演练实例及解压空间。任何停服后的检查失败都应保持停写并由运维排查。
+3. 写入前最后一次复核目标。导入后重新比对清单，失败则不启动后端。MySQL DDL 无法整批回滚。版本不符、迁移历史损坏、空库或严重缺表不适用此原地恢复流程。此时应保全原库，在独立环境验证备份与匹配的应用版本，另行审批迁移或切换方案，不要清空原库或删除数据卷。
 4. 确认数据后输入 `YES` 启动后端。脚本等待容器健康检查通过。按 §3.3 核对反向代理、登录和关键业务读取，再恢复外部访问。启动超时需检查后端日志，不能视为恢复成功。
 
 ---

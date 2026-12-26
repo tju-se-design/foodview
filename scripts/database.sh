@@ -50,9 +50,12 @@ inventory() {
        END {for (t in n) print t, n[t]}' "$1" | sort
   awk '/^INSERT INTO /' "$1" | sort | sha256sum
 }
+schema_version() {
+  query "$1" 'SELECT version FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1'
+}
 check_schema() {
   local current accounts
-  current=$(query "$1" 'SELECT version FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1')
+  current=$(schema_version "$1")
   [[ $current == "$version" ]] || fail "Unexpected latest Flyway version"
   [[ $(query "$1" 'SELECT COUNT(*) FROM flyway_schema_history WHERE success <> 1') == 0 ]] ||
     fail "Failed migration"
@@ -60,19 +63,36 @@ check_schema() {
   [[ $accounts =~ ^[0-9]+$ ]] && (( accounts >= minimum )) || fail "Account count below minimum"
   query "$1" 'SELECT COUNT(*) FROM user_session; SELECT COUNT(*) FROM notification;' >/dev/null
 }
+check_restore_target() {
+  [[ $(compose ps -q mysql) == "$live" ]] || fail "Target container changed"
+  check_schema "$live"
+  # inventory writes one bare, backtick-quoted table name per CREATE TABLE.
+  awk '/^`[[:alnum:]_]+`$/ {print}' "$bundle/records" | sort > "$scratch/expected-tables"
+  query "$live" "SELECT CONCAT(CHAR(96), TABLE_NAME, CHAR(96)) FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'" | sort > "$scratch/live-tables"
+  cmp -s "$scratch/expected-tables" "$scratch/live-tables" || fail "Target table set differs from backup"
+}
 snapshot() {
-  local dir
+  local dir actual
+  check_schema "$live"
+  actual=$(schema_version "$live")
+  [[ $actual == "$version" ]] || fail "Migration version changed before snapshot"
   mkdir -p "$backup_root"
   dir=$(mktemp -d "$backup_root/${db}_$1_$(date -u +%Y%m%dT%H%M%SZ)_XXXXXXXX")
   dump "$live" > "$scratch/export.sql"
   test -s "$scratch/export.sql"
+  [[ $(schema_version "$live") == "$actual" ]] || fail "Migration version changed during snapshot"
   gzip -c "$scratch/export.sql" > "$dir/data.sql.gz"
   gzip -t "$dir/data.sql.gz"
   inventory "$scratch/export.sql" > "$dir/records"
   printf '%s\n' "$db" > "$dir/database"
-  printf '%s\n' "$version" > "$dir/version"
+  printf '%s\n' "$actual" > "$dir/version"
   (cd "$dir" && sha256sum database version records data.sql.gz > SHA256SUMS.tmp && mv SHA256SUMS.tmp SHA256SUMS)
   printf 'Snapshot saved to %s\n' "$dir"
+  if [[ $1 == emergency ]]; then
+    # The emergency copy must itself be restorable before the first live write.
+    DB_NAME="$db" EXPECTED_FLYWAY_VERSION="$actual" bash "$0" drill "$dir"
+  fi
 }
 verify_files() {
   [[ -d $bundle && -s $bundle/SHA256SUMS ]] || fail "Missing or incomplete backup directory"
@@ -108,19 +128,22 @@ drill() {
   echo "Verified isolated restore of $db at V$version"
 }
 if [[ $mode == backup ]]; then
-  check_schema "$live"
   snapshot daily
   exit 0
 fi
 
 verify_files
+if [[ $mode == restore ]]; then check_restore_target; fi
 drill
 [[ $mode == restore ]] || exit 0
 read -r -p "Stop backend and replace $db from $bundle? Type the database name: " confirm
 [[ $confirm == "$db" ]] || fail "Cancelled"
+check_restore_target
 compose stop backend
 # Any failure from here until the final confirmation leaves the backend stopped.
+check_restore_target
 snapshot emergency
+check_restore_target
 import_checked "$live"
 read -r -p "Database verified. Type YES to restart backend: " confirm
 [[ $confirm == YES ]] || fail "Cancelled. Backend remains stopped"
