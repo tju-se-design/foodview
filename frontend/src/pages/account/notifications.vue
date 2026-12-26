@@ -10,7 +10,7 @@
       <button class="btn-primary" @click="goLogin">去登录</button>
     </view>
 
-    <view v-else-if="loading" class="empty">
+    <view v-else-if="loading && records.length === 0" class="empty">
       <text class="empty-text">加载中...</text>
     </view>
 
@@ -33,12 +33,18 @@
         <text class="item-content">{{ item.content }}</text>
         <text class="item-time">{{ item.createdAt }}</text>
       </view>
+
+      <view v-if="hasMore" class="load-more">
+        <button class="btn-more" :loading="loading" @click="loadMore">
+          加载更多（{{ records.length }} / {{ total }}）
+        </button>
+      </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { onShow } from "@dcloudio/uni-app";
 import {
   getNotifications,
@@ -47,21 +53,37 @@ import {
 } from "@/api/notification";
 import { useAuthStore } from "@/stores/auth";
 
+const PAGE_SIZE = 20;
+
 const authStore = useAuthStore();
 const loading = ref(false);
 const unreadCount = ref(0);
+const total = ref(0);
+const currentPage = ref(1);
 const records = ref<NotificationItem[]>([]);
+const readingIds = new Set<number>();
 
-async function loadList() {
-  if (!authStore.isLoggedIn) {
+const hasMore = computed(() => records.value.length < total.value);
+
+async function loadPage(page: number, append: boolean) {
+  const requestToken = authStore.token;
+  if (!authStore.isLoggedIn || !requestToken) {
     records.value = [];
     unreadCount.value = 0;
+    total.value = 0;
+    currentPage.value = 1;
+    readingIds.clear();
     return;
   }
   loading.value = true;
   try {
-    const res = await getNotifications({ page: 1, size: 20 });
-    records.value = res.records;
+    const res = await getNotifications({ page, size: PAGE_SIZE });
+    if (authStore.token !== requestToken) {
+      return;
+    }
+    records.value = append ? [...records.value, ...res.records] : res.records;
+    total.value = res.total;
+    currentPage.value = res.page;
     unreadCount.value = res.unreadCount;
   } catch (err) {
     uni.showToast({ title: (err as Error).message || "加载通知失败", icon: "none" });
@@ -70,16 +92,30 @@ async function loadList() {
   }
 }
 
-async function handleRead(item: NotificationItem) {
-  if (item.isRead) {
+async function loadMore() {
+  if (loading.value || !hasMore.value) {
     return;
   }
+  await loadPage(currentPage.value + 1, true);
+}
+
+async function handleRead(item: NotificationItem) {
+  if (item.isRead || readingIds.has(item.id)) {
+    return;
+  }
+  const requestToken = authStore.token;
+  readingIds.add(item.id);
   try {
     await markNotificationRead(item.id);
+    if (authStore.token !== requestToken || item.isRead) {
+      return;
+    }
     item.isRead = true;
     unreadCount.value = Math.max(0, unreadCount.value - 1);
   } catch (err) {
     uni.showToast({ title: (err as Error).message || "操作失败", icon: "none" });
+  } finally {
+    readingIds.delete(item.id);
   }
 }
 
@@ -88,7 +124,8 @@ function goLogin() {
 }
 
 onShow(() => {
-  loadList();
+  readingIds.clear();
+  loadPage(1, false);
 });
 </script>
 
@@ -191,6 +228,17 @@ onShow(() => {
   margin-top: 12rpx;
   font-size: 22rpx;
   color: #94a3b8;
+}
+
+.load-more {
+  margin-top: 12rpx;
+}
+
+.btn-more {
+  font-size: 26rpx;
+  color: #334155;
+  background-color: #ffffff;
+  border: 2rpx solid #cbd5e1;
 }
 
 @media (min-width: 768px) {

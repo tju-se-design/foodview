@@ -91,6 +91,46 @@ class DataScopeCheckerTest {
         assertEquals(ErrorCode.UNAUTHORIZED, ex.getErrorCode());
     }
 
+    @Test
+    void mustChangePasswordBlocksProtectedOperationsWith4031004ButAllowsMeAndChangePassword() {
+        AccountEntity firstLogin = account(15L, AccountRole.STALL_STAFF, AccountStatus.ACTIVE, 1L, 100L);
+        firstLogin.setMustChangePassword(true);
+        UserSessionEntity activeSession = new UserSessionEntity();
+        activeSession.setAccountId(15L);
+        activeSession.setJti("jti-15");
+        when(accountMapper.selectById(15L)).thenReturn(firstLogin);
+        when(userSessionMapper.selectOne(any())).thenReturn(activeSession);
+
+        BizException blocked = assertThrows(BizException.class,
+                () -> checker.assertStallAccess(15L, "jti-15", 100L, 1L));
+        assertEquals(ErrorCode.MUST_CHANGE_PASSWORD, blocked.getErrorCode());
+        assertEquals(403, blocked.getErrorCode().httpStatus().value());
+        assertEquals(1004, blocked.getErrorCode().code());
+
+        // 仅允许 /auth/me 与 /auth/change-password 入口通过
+        assertEquals(15L, checker.requireActiveSessionAllowPasswordChange(15L, "jti-15").getId());
+
+        // 若该首登账号的会话已被吊销，必须优先返回 401 UNAUTHORIZED 而非 403/1004
+        activeSession.setRevokedAt(LocalDateTime.now());
+        BizException revoked = assertThrows(BizException.class,
+                () -> checker.requireActiveSession(15L, "jti-15"));
+        assertEquals(ErrorCode.UNAUTHORIZED, revoked.getErrorCode());
+    }
+
+    @Test
+    void combinedSessionScopeHelpersVerifyBothSessionAndRoleBounds() {
+        AccountEntity op = account(16L, AccountRole.OPERATOR, AccountStatus.ACTIVE, null, null);
+        UserSessionEntity session = new UserSessionEntity();
+        session.setAccountId(16L);
+        session.setJti("jti-16");
+        when(accountMapper.selectById(16L)).thenReturn(op);
+        when(userSessionMapper.selectOne(any())).thenReturn(session);
+
+        assertEquals(16L, checker.assertOperator(16L, "jti-16").getId());
+        assertEquals(ErrorCode.FORBIDDEN,
+                assertThrows(BizException.class, () -> checker.assertSchoolAdmin(16L, "jti-16")).getErrorCode());
+    }
+
     private static AccountEntity account(Long id, AccountRole role, AccountStatus status, Long canteenId, Long stallId) {
         AccountEntity e = new AccountEntity();
         e.setId(id);

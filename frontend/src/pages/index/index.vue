@@ -8,7 +8,7 @@
       当前身份：{{ authStore.isLoggedIn ? `${authStore.account?.nickname} (${authStore.role})` : "访客（公开只读）" }}
     </text>
     <text v-if="authStore.account?.mustChangePassword" class="pwd-notice">
-      当前内部账号尚未修改初始密码，请尽快修改密码
+      当前内部账号首次登录须先修改初始密码，改密完成后方可访问其他受保护功能
     </text>
     <view class="actions">
       <button class="check" :loading="loading" @click="checkBackend">检查后端连通性</button>
@@ -42,7 +42,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, watchEffect } from "vue";
 import { changePassword } from "@/api/auth";
 import { ping } from "@/api/ping";
 import { useAuthStore } from "@/stores/auth";
@@ -55,6 +55,12 @@ const showPwdPanel = ref(false);
 const oldPassword = ref("");
 const newPassword = ref("");
 const changingPwd = ref(false);
+
+watchEffect(() => {
+  if (authStore.account?.mustChangePassword) {
+    showPwdPanel.value = true;
+  }
+});
 
 async function checkBackend() {
   loading.value = true;

@@ -137,4 +137,18 @@ class SecurityFilterChainTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404));
     }
+
+    @Test
+    void invalidQueryAndPathParamTypesReturn400InsteadOf500() throws Exception {
+        String studentToken = jwtService.issueToken(101L, AccountRole.STUDENT).token();
+        mockMvc.perform(get("/notifications?page=invalid")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/notifications/not-a-number/read")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+    }
 }

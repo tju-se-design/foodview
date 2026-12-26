@@ -52,10 +52,15 @@ export const useAuthStore = defineStore("auth", () => {
   }
 
   async function refreshMe() {
-    if (!token.value) {
+    const requestToken = token.value;
+    if (!requestToken) {
       return null;
     }
     const me = await getMe();
+    // 若请求期间已退出或切换为其他账号，忽略旧响应，避免旧账号覆写当前会话
+    if (token.value !== requestToken) {
+      return null;
+    }
     account.value = me;
     uni.setStorageSync(ACCOUNT_STORAGE_KEY, JSON.stringify(me));
     return me;

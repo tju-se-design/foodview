@@ -11,8 +11,11 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 /**
@@ -54,6 +57,26 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResponse<Void>> handleUnreadableBody(HttpMessageNotReadableException exception) {
         return ResponseEntity.status(ErrorCode.INVALID_PARAM.httpStatus())
                 .body(ApiResponse.error(ErrorCode.INVALID_PARAM, "请求体格式不正确"));
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<Void>> handleTypeMismatch(MethodArgumentTypeMismatchException exception) {
+        String message = exception.getName() + ": 参数类型不正确";
+        return ResponseEntity.status(ErrorCode.INVALID_PARAM.httpStatus())
+                .body(ApiResponse.error(ErrorCode.INVALID_PARAM, message));
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMissingParam(MissingServletRequestParameterException exception) {
+        String message = exception.getParameterName() + ": 缺少必填参数";
+        return ResponseEntity.status(ErrorCode.INVALID_PARAM.httpStatus())
+                .body(ApiResponse.error(ErrorCode.INVALID_PARAM, message));
+    }
+
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ApiResponse<Void>> handleMethodValidation(HandlerMethodValidationException exception) {
+        return ResponseEntity.status(ErrorCode.INVALID_PARAM.httpStatus())
+                .body(ApiResponse.error(ErrorCode.INVALID_PARAM, ErrorCode.INVALID_PARAM.message()));
     }
 
     @ExceptionHandler(AuthenticationException.class)

@@ -28,6 +28,7 @@ type UnauthorizedHandler = () => void;
 
 let unauthorizedHandler: UnauthorizedHandler | null = null;
 let handlingUnauthorized = false;
+let lastHandledToken = "";
 
 export function registerUnauthorizedHandler(handler: UnauthorizedHandler): void {
   unauthorizedHandler = handler;
@@ -43,6 +44,10 @@ export function getStoredToken(): string {
 }
 
 export function setStoredToken(token: string): void {
+  if (token !== lastHandledToken) {
+    lastHandledToken = "";
+    handlingUnauthorized = false;
+  }
   uni.setStorageSync(TOKEN_STORAGE_KEY, token);
 }
 
@@ -54,12 +59,19 @@ export function clearStoredToken(): void {
   }
 }
 
-function handleUnauthorizedOnce(): void {
-  clearStoredToken();
-  if (handlingUnauthorized) {
+function handleUnauthorizedOnce(requestToken: string): void {
+  const currentToken = getStoredToken();
+  // 旧请求在切换账号/重新登录后才返回 401 时，严禁清空当前新会话
+  if (requestToken !== currentToken) {
+    return;
+  }
+  // 同一会话多个并发请求同时 401 时，仅清一次并合并提示
+  if (handlingUnauthorized && requestToken === lastHandledToken) {
     return;
   }
   handlingUnauthorized = true;
+  lastHandledToken = requestToken;
+  clearStoredToken();
   try {
     unauthorizedHandler?.();
   } finally {
@@ -89,12 +101,12 @@ export function request<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  const token = getStoredToken();
+  const requestToken = getStoredToken();
   const headers: Record<string, string> = {
     ...(options.header as Record<string, string> | undefined),
   };
-  if (token && !headers.Authorization && !headers.authorization) {
-    headers.Authorization = `Bearer ${token}`;
+  if (requestToken && !headers.Authorization && !headers.authorization) {
+    headers.Authorization = `Bearer ${requestToken}`;
   }
 
   return new Promise<T>((resolve, reject) => {
@@ -110,10 +122,10 @@ export function request<T>(
           return;
         }
         // 严格区分 401（未认证/会话失效）与 403 / 1002（密码校验失败）：
-        // 仅真正的未认证或会话失效清 token 回访客态，改密输错原密码（code=1002）或 403 越权必须保留当前登录态
+        // 仅真正的未认证或会话失效且仍属当前会话时才清 token 回访客态
         const isSessionInvalid = (response.statusCode === 401 && body?.code !== 1002) || body?.code === 401;
         if (isSessionInvalid) {
-          handleUnauthorizedOnce();
+          handleUnauthorizedOnce(requestToken);
         }
         reject(
           new ApiError(

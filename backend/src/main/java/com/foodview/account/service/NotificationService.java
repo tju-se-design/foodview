@@ -1,6 +1,7 @@
 package com.foodview.account.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.foodview.account.entity.NotificationEntity;
 import com.foodview.account.enums.NotificationBizType;
@@ -81,8 +82,14 @@ public class NotificationService {
             throw new BizException(ErrorCode.FORBIDDEN, "无权操作他人的站内通知");
         }
         if (!Boolean.TRUE.equals(entity.getIsRead())) {
-            entity.setIsRead(true);
-            notificationMapper.updateById(entity);
+            notificationMapper.update(
+                    null,
+                    new UpdateWrapper<NotificationEntity>()
+                            .eq("id", notificationId)
+                            .eq("receiver_id", accountId)
+                            .eq("is_read", false)
+                            .set("is_read", true)
+            );
         }
     }
 

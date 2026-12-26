@@ -1,6 +1,7 @@
 package com.foodview.account.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.foodview.account.dto.ChangePasswordDTO;
 import com.foodview.account.dto.DevLoginDTO;
 import com.foodview.account.dto.InternalLoginDTO;
@@ -92,8 +93,15 @@ public class AuthService {
         } else {
             assertAccountActive(account);
             if (dto.nickname() != null && !dto.nickname().isBlank() && !dto.nickname().equals(account.getNickname())) {
-                account.setNickname(dto.nickname().trim());
-                accountMapper.updateById(account);
+                String trimmed = dto.nickname().trim();
+                accountMapper.update(
+                        null,
+                        new UpdateWrapper<AccountEntity>()
+                                .eq("id", account.getId())
+                                .eq("status", AccountStatus.ACTIVE.name())
+                                .set("nickname", trimmed)
+                );
+                account.setNickname(trimmed);
             }
         }
         return issueAndRecordSession(account, "MP_WEIXIN");
@@ -188,13 +196,13 @@ public class AuthService {
     }
 
     public AccountVO getCurrentAccount(Long accountId, String jti) {
-        AccountEntity account = dataScopeChecker.requireActiveSession(accountId, jti);
+        AccountEntity account = dataScopeChecker.requireActiveSessionAllowPasswordChange(accountId, jti);
         return AccountVO.from(account);
     }
 
     @Transactional(rollbackFor = Exception.class)
     public void changePassword(Long accountId, String jti, ChangePasswordDTO dto) {
-        AccountEntity account = dataScopeChecker.requireActiveSession(accountId, jti);
+        AccountEntity account = dataScopeChecker.requireActiveSessionAllowPasswordChange(accountId, jti);
         if (!AccountType.INTERNAL.name().equals(account.getAccountType())) {
             throw new BizException(ErrorCode.FORBIDDEN, "仅内部账号支持修改密码");
         }
@@ -204,9 +212,18 @@ public class AuthService {
         if (dto.oldPassword().equals(dto.newPassword())) {
             throw new BizException(ErrorCode.INVALID_PARAM, "新密码不能与原密码相同");
         }
-        account.setPasswordHash(passwordEncoder.encode(dto.newPassword()));
-        account.setMustChangePassword(false);
-        accountMapper.updateById(account);
+        String newHash = passwordEncoder.encode(dto.newPassword());
+        int updated = accountMapper.update(
+                null,
+                new UpdateWrapper<AccountEntity>()
+                        .eq("id", accountId)
+                        .eq("status", AccountStatus.ACTIVE.name())
+                        .set("password_hash", newHash)
+                        .set("must_change_password", false)
+        );
+        if (updated <= 0) {
+            throw new BizException(ErrorCode.ACCOUNT_DISABLED);
+        }
     }
 
     private void assertAccountActive(AccountEntity account) {

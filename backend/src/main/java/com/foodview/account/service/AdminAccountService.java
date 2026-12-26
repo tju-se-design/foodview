@@ -45,8 +45,7 @@ public class AdminAccountService {
 
     @Transactional(rollbackFor = Exception.class)
     public AccountVO createInternalAccount(Long operatorId, String jti, CreateInternalAccountDTO dto) {
-        dataScopeChecker.requireActiveSession(operatorId, jti);
-        dataScopeChecker.assertOperator(operatorId);
+        dataScopeChecker.assertOperator(operatorId, jti);
         validateRoleAndScope(dto.role(), dto.boundCanteenId(), dto.boundStallId());
 
         String normalizedUsername = dto.username().trim();
@@ -78,18 +77,27 @@ public class AdminAccountService {
 
     @Transactional(rollbackFor = Exception.class)
     public AccountVO updateAccountStatus(Long operatorId, String jti, Long targetAccountId, UpdateAccountStatusDTO dto) {
-        dataScopeChecker.requireActiveSession(operatorId, jti);
-        dataScopeChecker.assertOperator(operatorId);
+        dataScopeChecker.assertOperator(operatorId, jti);
         AccountEntity target = accountMapper.selectById(targetAccountId);
         if (target == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "账号不存在");
+        }
+        if (!AccountType.INTERNAL.name().equals(target.getAccountType())) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "仅允许通过此接口启停内部账号");
         }
         if (operatorId.equals(targetAccountId) && dto.status() == AccountStatus.DISABLED) {
             throw new BizException(ErrorCode.INVALID_PARAM, "不能停用当前登录的运营账号");
         }
 
+        // 定向仅更新 status 列，避免并发改密时用旧实体覆盖 password_hash 或 must_change_password
+        accountMapper.update(
+                null,
+                new UpdateWrapper<AccountEntity>()
+                        .eq("id", targetAccountId)
+                        .eq("account_type", AccountType.INTERNAL.name())
+                        .set("status", dto.status().name())
+        );
         target.setStatus(dto.status().name());
-        accountMapper.updateById(target);
 
         if (dto.status() == AccountStatus.DISABLED) {
             userSessionMapper.update(

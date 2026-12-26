@@ -1,6 +1,7 @@
 package com.foodview.account.service;
 
 import com.foodview.account.dto.ChangePasswordDTO;
+import com.foodview.account.dto.DevLoginDTO;
 import com.foodview.account.dto.InternalLoginDTO;
 import com.foodview.account.dto.WeChatLoginDTO;
 import com.foodview.account.entity.AccountEntity;
@@ -12,6 +13,7 @@ import com.foodview.account.mapper.AccountMapper;
 import com.foodview.account.mapper.UserSessionMapper;
 import com.foodview.account.security.DataScopeChecker;
 import com.foodview.account.security.JwtService;
+import com.foodview.account.vo.AccountVO;
 import com.foodview.account.vo.LoginVO;
 import com.foodview.common.api.ErrorCode;
 import com.foodview.common.exception.BizException;
@@ -24,12 +26,12 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -65,14 +67,7 @@ class AuthServiceTest {
             entity.setId(101L);
             return 1;
         }).when(accountMapper).insert(any(AccountEntity.class));
-        when(jwtService.issueToken(101L, AccountRole.STUDENT)).thenReturn(
-                new JwtService.IssuedToken(
-                        "jwt-token-101",
-                        "jti-101",
-                        LocalDateTime.of(2026, 12, 25, 12, 0, 0),
-                        LocalDateTime.of(2027, 1, 1, 12, 0, 0)
-                )
-        );
+        stubIssueToken(101L, AccountRole.STUDENT, "jwt-token-101");
 
         LoginVO vo = authService.wechatLogin(new WeChatLoginDTO("wx_code_001", "食客小王"));
 
@@ -82,6 +77,61 @@ class AuthServiceTest {
         assertEquals("STUDENT", vo.account().role());
         assertEquals("食客小王", vo.account().nickname());
         verify(userSessionMapper).insert(any(UserSessionEntity.class));
+    }
+
+    @Test
+    void wechatLoginUpdatesNicknameForExistingActiveStudentAndFallbackNicknameForShortOpenid() {
+        AccountEntity existing = new AccountEntity();
+        existing.setId(105L);
+        existing.setAccountType(AccountType.STUDENT.name());
+        existing.setRole(AccountRole.STUDENT.name());
+        existing.setWechatOpenid("open1234");
+        existing.setNickname("旧昵称");
+        existing.setStatus(AccountStatus.ACTIVE.name());
+        when(weChatAuthClient.exchangeOpenid("wx_exist")).thenReturn("open1234");
+        when(accountMapper.selectOne(any())).thenReturn(existing);
+        stubIssueToken(105L, AccountRole.STUDENT, "jwt-105");
+
+        LoginVO updated = authService.wechatLogin(new WeChatLoginDTO("wx_exist", "新昵称"));
+        assertEquals("新昵称", updated.account().nickname());
+        verify(accountMapper).update(isNull(), any());
+
+        // 昵称相同或空白时不触发多余更新
+        authService.wechatLogin(new WeChatLoginDTO("wx_exist", "   "));
+        // 首次登录且昵称为空、openid 短于 4 位
+        when(weChatAuthClient.exchangeOpenid("wx_short")).thenReturn("abc");
+        when(accountMapper.selectOne(any())).thenReturn(null);
+        doAnswer(inv -> {
+            AccountEntity e = inv.getArgument(0);
+            e.setId(106L);
+            return 1;
+        }).when(accountMapper).insert(any(AccountEntity.class));
+        stubIssueToken(106L, AccountRole.STUDENT, "jwt-106");
+        LoginVO fallback = authService.wechatLogin(new WeChatLoginDTO("wx_short", null));
+        assertEquals("食见同学_abc", fallback.account().nickname());
+    }
+
+    @Test
+    void wechatLoginHandlesConcurrentFirstLoginIdempotentlyAndPropagatesUnresolvableDup() {
+        AccountEntity existing = new AccountEntity();
+        existing.setId(102L);
+        existing.setAccountType(AccountType.STUDENT.name());
+        existing.setRole(AccountRole.STUDENT.name());
+        existing.setWechatOpenid("openid_race");
+        existing.setNickname("食见同学_race");
+        existing.setStatus(AccountStatus.ACTIVE.name());
+
+        when(weChatAuthClient.exchangeOpenid("wx_race")).thenReturn("openid_race");
+        when(accountMapper.selectOne(any())).thenReturn(null, existing);
+        when(accountMapper.insert(any(AccountEntity.class))).thenThrow(new DuplicateKeyException("dup openid"));
+        stubIssueToken(102L, AccountRole.STUDENT, "jwt-token-102");
+
+        LoginVO vo = authService.wechatLogin(new WeChatLoginDTO("wx_race", null));
+        assertEquals(102L, vo.account().id());
+
+        // 回查仍为空时抛出原 DuplicateKeyException
+        when(accountMapper.selectOne(any())).thenReturn(null, (AccountEntity) null);
+        assertThrows(DuplicateKeyException.class, () -> authService.wechatLogin(new WeChatLoginDTO("wx_race", null)));
     }
 
     @Test
@@ -95,7 +145,20 @@ class AuthServiceTest {
     }
 
     @Test
-    void internalLoginRejectsWrongPasswordAndDisabledAccount() {
+    void internalLoginHandlesMissingUserNullPasswordWrongPasswordDisabledAndSuccess() {
+        when(accountMapper.selectOne(any())).thenReturn(null);
+        assertEquals(ErrorCode.INVALID_CREDENTIALS,
+                assertThrows(BizException.class,
+                        () -> authService.internalLogin(new InternalLoginDTO("ghost", "Pass#1234"))).getErrorCode());
+
+        AccountEntity noPwd = new AccountEntity();
+        noPwd.setId(19L);
+        noPwd.setPasswordHash(null);
+        when(accountMapper.selectOne(any())).thenReturn(noPwd);
+        assertEquals(ErrorCode.INVALID_CREDENTIALS,
+                assertThrows(BizException.class,
+                        () -> authService.internalLogin(new InternalLoginDTO("nopwd", "Pass#1234"))).getErrorCode());
+
         AccountEntity admin = new AccountEntity();
         admin.setId(20L);
         admin.setAccountType(AccountType.INTERNAL.name());
@@ -105,44 +168,82 @@ class AuthServiceTest {
         admin.setStatus(AccountStatus.DISABLED.name());
         when(accountMapper.selectOne(any())).thenReturn(admin);
 
-        BizException wrongPwd = assertThrows(BizException.class,
-                () -> authService.internalLogin(new InternalLoginDTO("canteen1_admin", "wrong")));
-        assertEquals(ErrorCode.INVALID_CREDENTIALS, wrongPwd.getErrorCode());
+        assertEquals(ErrorCode.INVALID_CREDENTIALS,
+                assertThrows(BizException.class,
+                        () -> authService.internalLogin(new InternalLoginDTO("canteen1_admin", "wrong"))).getErrorCode());
+        assertEquals(ErrorCode.ACCOUNT_DISABLED,
+                assertThrows(BizException.class,
+                        () -> authService.internalLogin(new InternalLoginDTO("canteen1_admin", "InitPass#2026"))).getErrorCode());
 
-        BizException disabled = assertThrows(BizException.class,
-                () -> authService.internalLogin(new InternalLoginDTO("canteen1_admin", "InitPass#2026")));
-        assertEquals(ErrorCode.ACCOUNT_DISABLED, disabled.getErrorCode());
+        admin.setStatus(AccountStatus.ACTIVE.name());
+        stubIssueToken(20L, AccountRole.CANTEEN_ADMIN, "jwt-admin-20");
+        LoginVO ok = authService.internalLogin(new InternalLoginDTO("canteen1_admin", "InitPass#2026"));
+        assertEquals("jwt-admin-20", ok.token());
     }
 
     @Test
-    void wechatLoginHandlesConcurrentFirstLoginIdempotently() {
-        AccountEntity existing = new AccountEntity();
-        existing.setId(102L);
-        existing.setAccountType(AccountType.STUDENT.name());
-        existing.setRole(AccountRole.STUDENT.name());
-        existing.setWechatOpenid("openid_race");
-        existing.setNickname("食见同学_race");
-        existing.setStatus(AccountStatus.ACTIVE.name());
+    void devLoginSupportsStudentAndInternalSeedsAndRejectsUnknownKey() {
+        BizException unknown = assertThrows(BizException.class,
+                () -> authService.devLogin(new DevLoginDTO("not_a_seed")));
+        assertEquals(ErrorCode.INVALID_PARAM, unknown.getErrorCode());
 
-        when(weChatAuthClient.exchangeOpenid("wx_race")).thenReturn("openid_race");
-        when(accountMapper.selectOne(any())).thenReturn(null, existing);
-        when(accountMapper.insert(any(AccountEntity.class))).thenThrow(new DuplicateKeyException("dup openid"));
-        when(jwtService.issueToken(102L, AccountRole.STUDENT)).thenReturn(
-                new JwtService.IssuedToken(
-                        "jwt-token-102",
-                        "jti-102",
-                        LocalDateTime.of(2026, 12, 25, 12, 0, 0),
-                        LocalDateTime.of(2027, 1, 1, 12, 0, 0)
-                )
-        );
+        // 学生演示账号首次创建
+        when(accountMapper.selectOne(any())).thenReturn(null);
+        doAnswer(inv -> {
+            AccountEntity e = inv.getArgument(0);
+            e.setId(201L);
+            return 1;
+        }).when(accountMapper).insert(any(AccountEntity.class));
+        stubIssueToken(201L, AccountRole.STUDENT, "jwt-dev-student");
+        assertEquals(201L, authService.devLogin(new DevLoginDTO("student_demo")).account().id());
 
-        LoginVO vo = authService.wechatLogin(new WeChatLoginDTO("wx_race", null));
-        assertEquals(102L, vo.account().id());
-        assertEquals("jwt-token-102", vo.token());
+        // 内部演示账号首次创建
+        doAnswer(inv -> {
+            AccountEntity e = inv.getArgument(0);
+            e.setId(202L);
+            return 1;
+        }).when(accountMapper).insert(any(AccountEntity.class));
+        stubIssueToken(202L, AccountRole.OPERATOR, "jwt-dev-op");
+        assertEquals("OPERATOR", authService.devLogin(new DevLoginDTO("operator_demo")).account().role());
+
+        // 学生演示账号并发重入兜底
+        AccountEntity existingStudent = new AccountEntity();
+        existingStudent.setId(201L);
+        existingStudent.setAccountType(AccountType.STUDENT.name());
+        existingStudent.setRole(AccountRole.STUDENT.name());
+        existingStudent.setStatus(AccountStatus.ACTIVE.name());
+        when(accountMapper.selectOne(any())).thenReturn(null, existingStudent);
+        when(accountMapper.insert(any(AccountEntity.class))).thenThrow(new DuplicateKeyException("dup"));
+        assertEquals(201L, authService.devLogin(new DevLoginDTO("student_demo")).account().id());
+
+        // 内部演示账号并发重入兜底
+        AccountEntity existingOp = new AccountEntity();
+        existingOp.setId(202L);
+        existingOp.setAccountType(AccountType.INTERNAL.name());
+        existingOp.setRole(AccountRole.OPERATOR.name());
+        existingOp.setStatus(AccountStatus.ACTIVE.name());
+        when(accountMapper.selectOne(any())).thenReturn(null, existingOp);
+        assertEquals(202L, authService.devLogin(new DevLoginDTO("operator_demo")).account().id());
     }
 
     @Test
-    void changePasswordUpdatesBcryptHashAndClearsMustChangeFlag() {
+    void getCurrentAccountAndChangePasswordCoverAllBranches() {
+        AccountEntity student = new AccountEntity();
+        student.setId(29L);
+        student.setAccountType(AccountType.STUDENT.name());
+        student.setRole(AccountRole.STUDENT.name());
+        student.setNickname("学生");
+        student.setStatus(AccountStatus.ACTIVE.name());
+        when(dataScopeChecker.requireActiveSessionAllowPasswordChange(29L, "jti-29")).thenReturn(student);
+
+        AccountVO me = authService.getCurrentAccount(29L, "jti-29");
+        assertEquals("学生", me.nickname());
+
+        // 学生账号不支持改密
+        assertEquals(ErrorCode.FORBIDDEN,
+                assertThrows(BizException.class,
+                        () -> authService.changePassword(29L, "jti-29", new ChangePasswordDTO("Old#1234", "New#5678"))).getErrorCode());
+
         AccountEntity staff = new AccountEntity();
         staff.setId(30L);
         staff.setAccountType(AccountType.INTERNAL.name());
@@ -150,12 +251,38 @@ class AuthServiceTest {
         staff.setPasswordHash(passwordEncoder.encode("OldPass#123"));
         staff.setMustChangePassword(true);
         staff.setStatus(AccountStatus.ACTIVE.name());
-        when(dataScopeChecker.requireActiveSession(30L, "jti-30")).thenReturn(staff);
+        when(dataScopeChecker.requireActiveSessionAllowPasswordChange(30L, "jti-30")).thenReturn(staff);
 
+        // 原密码错误 -> 401/1002
+        assertEquals(ErrorCode.INVALID_CREDENTIALS,
+                assertThrows(BizException.class,
+                        () -> authService.changePassword(30L, "jti-30", new ChangePasswordDTO("Wrong#123", "NewPass#456"))).getErrorCode());
+
+        // 新旧密码一致 -> 400
+        assertEquals(ErrorCode.INVALID_PARAM,
+                assertThrows(BizException.class,
+                        () -> authService.changePassword(30L, "jti-30", new ChangePasswordDTO("OldPass#123", "OldPass#123"))).getErrorCode());
+
+        // 并发停用导致条件更新返回 0 -> ACCOUNT_DISABLED
+        when(accountMapper.update(isNull(), any())).thenReturn(0);
+        assertEquals(ErrorCode.ACCOUNT_DISABLED,
+                assertThrows(BizException.class,
+                        () -> authService.changePassword(30L, "jti-30", new ChangePasswordDTO("OldPass#123", "NewPass#456"))).getErrorCode());
+
+        // 正常改密（定向 UpdateWrapper，不调 updateById）
+        when(accountMapper.update(isNull(), any())).thenReturn(1);
         authService.changePassword(30L, "jti-30", new ChangePasswordDTO("OldPass#123", "NewPass#456"));
+        verify(accountMapper, never()).updateById(any(AccountEntity.class));
+    }
 
-        assertFalse(staff.getMustChangePassword());
-        assertTrue(passwordEncoder.matches("NewPass#456", staff.getPasswordHash()));
-        verify(accountMapper).updateById(staff);
+    private void stubIssueToken(Long accountId, AccountRole role, String token) {
+        when(jwtService.issueToken(accountId, role)).thenReturn(
+                new JwtService.IssuedToken(
+                        token,
+                        "jti-" + accountId,
+                        LocalDateTime.of(2026, 12, 25, 12, 0, 0),
+                        LocalDateTime.of(2027, 1, 1, 12, 0, 0)
+                )
+        );
     }
 }
