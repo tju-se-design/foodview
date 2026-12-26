@@ -120,7 +120,7 @@ public class AuthService {
             throw new BizException(ErrorCode.INVALID_CREDENTIALS);
         }
         assertAccountActive(account);
-        return issueAndRecordSession(account, "H5", account.getPasswordHash(), dto.password());
+        return issueAndRecordSession(account, dto.clientType().name(), account.getPasswordHash(), dto.password());
     }
 
     @Transactional(rollbackFor = Exception.class)

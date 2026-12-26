@@ -45,6 +45,16 @@ class OperatorBootstrapRunnerTest {
     }
 
     @Test
+    void rejectsOversizedBootstrapBeforeEncoding() {
+        AccountMapper mapper = mock(AccountMapper.class);
+        PasswordEncoder encoder = mock(PasswordEncoder.class);
+        FoodviewSecurityProperties props = new FoodviewSecurityProperties(null, null, null,
+                new FoodviewSecurityProperties.Bootstrap("operator", "餐".repeat(25), "运营"));
+        new OperatorBootstrapRunner(props, mapper, encoder).run(new DefaultApplicationArguments());
+        org.mockito.Mockito.verifyNoInteractions(mapper, encoder);
+    }
+
+    @Test
     void skipsWhenUnconfiguredOrAlreadyExists() {
         AccountMapper mapper = mock(AccountMapper.class);
         PasswordEncoder encoder = new BCryptPasswordEncoder();
