@@ -61,13 +61,13 @@
 
 | 用例编号 | 关联需求 / UC | 测试类型 | 测试场景与输入条件 | 预期结果（状态码 / 信封 / 数据变化） | 所属里程碑 |
 | --- | --- | --- | --- | --- | --- |
-| `TC-AUTH-01` | `FR-611` / `UC-601` | 集成 | 学生微信登录：传入有效模拟 `code` 调用 `POST /api/auth/wechat-login` | 返回 `200` 与有效 7 天 JWT；首次登录自动在 `account` 建记录，Token 载荷仅含 `sub/role/jti/exp` | `v0.1` |
+| `TC-AUTH-01` | `FR-611` / `UC-601` | 集成 | 学生微信登录：传入有效模拟 `code` 调用 `POST /api/auth/wechat-login` | 返回 `200` 与有效 7 天 JWT；首次登录自动在 `account` 建记录，Token 载荷仅含 `sub/role/jti/iat/exp` 五项声明 | `v0.1` |
 | `TC-AUTH-02` | `FR-611` / `UC-601` 2a/2b | 集成 + 验收 | 微信授权拒绝或 `jscode2session` 模拟超时异常 | 返回明确错误信封；前端保持访客只读态，不写入无效 Token，可继续浏览食堂与搜索菜品 | `v0.1` |
 | `TC-AUTH-03` | `FR-512` / `UC-NFR-02` | 集成 | 匿名访客不带 Token 调用 `POST /api/reviews`、`PUT /api/dishes/{archiveId}/want-vote` | `JsonAuthenticationEntryPoint` 返回 HTTP `401` + 标准 JSON 信封（非空 body） | `v0.1` |
 | `TC-AUTH-04` | `FR-612` / `UC-602` | 集成 | 运营创建 `STALL_STAFF` 账号但未传 `boundStallId`；随后传入合法 `boundStallId` 创建并停用 | 缺绑定范围返 `400` 拒绝创建；合法创建返 `200`（密码 BCrypt 哈希存储）；停用后该账号再登录返 `403` | `v0.1` |
 | `TC-AUTH-05` | `FR-613` / `UC-NFR-02` | 集成 | 持有未过期有效 Token 的档口员工账号被运营停用，或被调岗至另一档口后，立即尝试修改原档口菜品 | `DataScopeChecker` 实时查库拦截，立即返回 HTTP `403`，不依赖 Token 过期 | `v0.1` |
 | `TC-AUTH-06` | `FR-611` / `UC-601` 2c | 集成 + 构建 | 执行 `pnpm build:h5` 与生产 profile 启动后端，检查 H5 产物与测试登录端点 | 前端生产构建产物不含开发测试登录入口代码；后端生产 profile 请求测试登录端点返回 `404` | `v0.1` & `v0.3` |
-| `TC-AUTH-07` | `FR-214`、`FR-216` / `UC-204`、`UC-206` | 集成 | 用户调用 `GET /api/notifications` 查未读数与分页列表，调用 `PATCH /api/notifications/{id}/read` 标本人通知已读；再尝试标他人通知已读 | 查询返 `200` 且未读计数准确；本人标已读返 `200`（未读数减 1）；越权标他人通知返 `403` | `v0.2` |
+| `TC-AUTH-07` | `FR-214`、`FR-216` / `UC-204`、`UC-206` | 集成 | 用户调用 `GET /api/notifications` 查未读数与分页列表，调用 `POST /api/notifications/{id}/read`（兼容 `PATCH`）标本人通知已读；再尝试标他人通知已读 | 查询返 `200` 且未读计数准确；本人标已读返 `200`（未读数减 1）；越权标他人通知返 `403` | `v0.2` |
 
 ### 4.2 食堂、档口与菜品档案（`dish/` & `shop/`）
 

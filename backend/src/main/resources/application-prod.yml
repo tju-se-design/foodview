@@ -1,0 +1,7 @@
+# 生产环境配置。所有敏感凭据与数据库连接均由环境变量注入，严禁在仓库中写入默认值。
+# 同时兼容 CONVENTION.md §6 约定的 DB_* 变量与 Spring Boot 原生 SPRING_DATASOURCE_* 变量。
+spring:
+  datasource:
+    url: ${DB_URL:${SPRING_DATASOURCE_URL:}}
+    username: ${DB_USERNAME:${SPRING_DATASOURCE_USERNAME:}}
+    password: ${DB_PASSWORD:${SPRING_DATASOURCE_PASSWORD:}}
