@@ -95,7 +95,7 @@ was fetched separately. Closes #21.
 
 - 标题沿用 Conventional Commit 格式；描述至少写清：**动机（为什么）**、**改动内容**、**验证方式**（跑了哪些命令、手测了什么）。UI 改动附截图或录屏。
 - 合并前要求：
-  - GitHub 规则集要求 PR，且 `backend` 与 `frontend` 两个 check 必须通过。approve 数量当前设为 0，可以自己合自己的 PR；想强制 review 就改规则集，别只改这份文档；
+  - GitHub 规则集要求 PR、至少 1 个他人的 approve，且 `backend` 与 `frontend` 两个 check 必须通过。GitHub 不允许 approve 自己的 PR，合并前必须由其他人 approve；
   - 后端改动跑过 `cd backend && mvn -q -DskipTests compile`，前端改动跑过 `cd frontend && pnpm type-check && pnpm build:h5`；
   - 涉及表结构的改动，从空库重放一遍迁移（`docker compose down -v && docker compose up -d` 后启动后端）；
   - CI（`.github/workflows/ci.yml`）两个 job 全绿：`backend` 跑 `./mvnw -B verify`，`frontend` 跑 `pnpm install --frozen-lockfile`、`type-check`、`build:h5`、`build:mp-weixin`。
@@ -170,14 +170,14 @@ was fetched separately. Closes #21.
 
 | 事项 | 现状 | 备注 |
 | --- | --- | --- |
-| `shop` / `dish` / `review` 等业务表 | 未建 | 需求定了再写 `V1__init.sql` |
-| 登录鉴权 | 已选型，未实现 | Spring Security + JWT；过滤器链合入前所有接口放行，落地清单见 [docs/PLAN.md](docs/PLAN.md) |
+| `account` / `dish` / `review` 等业务表 | 已定型，按域推进 | 依据 [docs/Software-Design-Specification.md](docs/Software-Design-Specification.md) §4.2 与 [docs/PLAN.md](docs/PLAN.md)，按五人分工通过 Flyway `V2__account.sql` ~ `V6__analytics.sql` 递增建表与索引（已提交迁移严禁回改，每次变更须空库重放校验） |
+| 登录鉴权 | 已选型，P1 落地中 | Spring Security + OAuth2 Resource Server（无状态 HS256 JWT，7 天有效，载荷仅含 `sub/role/jti/iat/exp`）配合实时查库 `DataScopeChecker` 与 `user_session` 吊销审计；落地清单见 [docs/PLAN.md](docs/PLAN.md) |
 | Redis | 未接入 | 先不加依赖 |
 | 对象存储（图片上传） | 未选型 | 本地先落磁盘也不做，等有上传需求 |
 | 接口文档与前端类型生成 | 未接入 | springdoc + `openapi-typescript` 是候选方案 |
 | UI 组件库、UnoCSS、`sass` | 未引入 | 样式用普通 CSS |
 | 前端测试框架 | 未引入 | 以 `pnpm type-check`、`pnpm build:h5` 与手测为准 |
-| 应用容器化部署 | 推迟 | 开发期应用不进容器；等有服务器再补 `backend/Dockerfile` 与 `docker-compose.prod.yml`（nginx 托管 `frontend/dist`） |
+| 应用容器化部署 | 推迟至 `v0.3` | 开发期应用不进容器；`v0.3` 交付 `backend/Dockerfile`、`frontend/Dockerfile`、`docker-compose.prod.yml` 与 `docs/DEPLOYMENT.md` |
 
 ## 9. 人机协作边界
 

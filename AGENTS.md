@@ -93,7 +93,7 @@ was fetched separately. Closes #21.
 
 - Use the Conventional Commit format for the title. The description states the motivation, what changed, and how you verified it (commands run, what you exercised by hand). Add a screenshot or recording for UI changes.
 - Before merging:
-  - The repository ruleset requires a pull request and both the `backend` and `frontend` checks. The approval count is currently 0, so you can merge your own pull request; raise it in the ruleset rather than in this file if you want enforced review.
+  - The repository ruleset requires a pull request, at least one approving review from another person, and both the `backend` and `frontend` checks. GitHub does not allow approving your own pull request, so another person must approve before merging.
   - Backend changes pass `cd backend && mvn -q -DskipTests compile`; frontend changes pass `cd frontend && pnpm type-check && pnpm build:h5`.
   - Changes that touch table structure replay the migrations from an empty database (`docker compose down -v && docker compose up -d`, then start the backend).
   - Both jobs in `.github/workflows/ci.yml` pass: `backend` runs `./mvnw -B verify`, `frontend` runs `pnpm install --frozen-lockfile`, `type-check`, `build:h5` and `build:mp-weixin`.
@@ -169,14 +169,14 @@ Every item below is postponed on purpose. Update this table before writing the c
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Business tables (`shop`, `dish`, `review`, ...) | Not created | Write `V1__init.sql` once the model settles |
-| Authentication | Chosen, not built | Spring Security with JWT; every endpoint stays open until the filter chain lands. See [docs/PLAN.md](docs/PLAN.md) |
+| Business tables (`account`, `dish`, `review`, ...) | Decided, rolling out by domain | Following [docs/Software-Design-Specification.md](docs/Software-Design-Specification.md) §4.2 and [docs/PLAN.md](docs/PLAN.md), create tables and indexes incrementally via Flyway `V2__account.sql` ~ `V6__analytics.sql` per domain owner (never edit committed migrations; replay from an empty database on every schema change) |
+| Authentication | Chosen, P1 implementing | Spring Security + OAuth2 Resource Server (stateless HS256 JWT, 7-day expiry, minimal claims `sub/role/jti/iat/exp`) paired with real-time DB checks in `DataScopeChecker` and `user_session` revocation audit; see [docs/PLAN.md](docs/PLAN.md) |
 | Redis | Not wired | No dependency yet |
 | Object storage for uploads | Undecided | Not even local disk storage until uploading is a real requirement |
 | API docs and frontend type generation | Not wired | springdoc plus `openapi-typescript` is the candidate |
 | UI component library, UnoCSS, `sass` | Not added | Plain CSS only |
 | Frontend test framework | Not added | `pnpm type-check`, `pnpm build:h5` and manual checks |
-| Containerised deployment | Postponed | Applications stay out of containers while developing; add `backend/Dockerfile` and `docker-compose.prod.yml` (nginx serving `frontend/dist`) once there is a server |
+| Containerised deployment | Postponed to `v0.3` | Applications stay out of containers while developing; `v0.3` delivers `backend/Dockerfile`, `frontend/Dockerfile`, `docker-compose.prod.yml` and `docs/DEPLOYMENT.md` |
 
 ## 9. Human-AI collaboration boundary
 
