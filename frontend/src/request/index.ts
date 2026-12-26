@@ -88,7 +88,9 @@ let baseUrl = "/api";
 baseUrl = import.meta.env.VITE_API_BASE ?? "http://localhost:8080/api";
 // #endif
 
-export type HttpMethod = NonNullable<UniApp.RequestOptions["method"]> | "PATCH";
+// 微信小程序 wx.request 不支持 HTTP PATCH；类型层仅允许 uni.request 原生支持的方法，
+// 防止调用方误发 PATCH 导致小程序运行时失败。
+export type HttpMethod = NonNullable<UniApp.RequestOptions["method"]>;
 
 export type RequestOptions = Omit<
   UniApp.RequestOptions,
@@ -112,7 +114,7 @@ export function request<T>(
   return new Promise<T>((resolve, reject) => {
     uni.request({
       ...options,
-      method: options.method as UniApp.RequestOptions["method"],
+      method: options.method,
       header: headers,
       url: `${baseUrl}${path}`,
       success: (response) => {

@@ -18,6 +18,7 @@
 - **双端接入方式**：
   - **H5 端**：前端 `src/request/index.ts` 使用相对路径 `/api`（开发期经 `frontend/vite.config.ts` 代理至 `http://localhost:8080`，生产期经 Nginx 反向代理）。
   - **微信小程序端**：无 Vite 代理，默认读取环境变量 `VITE_API_BASE`（本地缺省 `http://localhost:8080/api`，真机须使用已备案 HTTPS 域名）。
+  - **微信小程序 HTTP 方法兼容约定**：微信底层 `wx.request` 不支持 `HTTP PATCH`（仅支持 `OPTIONS/GET/HEAD/POST/PUT/DELETE/TRACE/CONNECT`）。因此双端前端 `src/request/index.ts` 在类型层限制仅允许 `uni.request` 原生支持的方法，账号启停与通知标读等局部状态变更接口在前端统一使用 `POST` 调用，后端同时支持 `POST` 与 `PATCH`（保留 `PATCH` 兼容）。
 - **内容协商与鉴权头**：
   - 请求体与响应体默认 `Content-Type: application/json; charset=UTF-8`（CSV 导出除外）。
   - 需登录接口统一携带：`Authorization: Bearer <jwt_token>`。
@@ -62,14 +63,15 @@
 | --- | --- | --- |
 | `200 OK` | 成功 | 常规查询、创建、状态变更（统一信封 `code=0`） |
 | `400 Bad Request` | 参数错误 | Bean Validation 校验失败、时间区间非法、枚举值非法 |
-| `401 Unauthorized` | 未认证 | 缺少 Token、JWT 过期或签名无效、账号已停用需重登 |
-| `403 Forbidden` | 无权限 | 角色不匹配、跨档口/跨食堂数据范围越权、首次登录未改密 |
+| `401 Unauthorized` | 未认证 | 缺少 Token、JWT 过期/已吊销或签名无效（`401`）；登录密码或修改密码时原密码错误（`1002`，不清除既有有效会话） |
+| `403 Forbidden` | 无权限 | 角色不匹配（`403`）、账号已停用（`1003`）、首次登录未改密（`1004`）、跨档口/跨食堂数据范围越权（`1006`） |
 | `404 Not Found` | 资源不存在 | 路由未匹配、目标食堂/菜品/评价/问题条目不存在 |
-| `409 Conflict` | 业务冲突 | 同日重复评价、重复投票/举报、问题条目乐观锁并发冲突、状态机非法流转 |
+| `409 Conflict` | 业务冲突 | 用户名重复（`1005`）、同日重复评价、重复投票/举报、问题条目乐观锁并发冲突、状态机非法流转 |
 | `500 Internal Server Error` | 服务异常 | 未预期内部异常（响应脱敏，不返回堆栈） |
 | `501 Not Implemented` | 能力未启用 | 依赖未选型外部能力且尚未开启的 P1 预留端点（如 `FR-218` 附图上传预签名） |
+| `502 Bad Gateway` | 上游外部服务异常 | 微信 `jscode2session` 认证接口失败、超时或上游异常（`1001 WECHAT_LOGIN_FAILED`） |
 
-> **HTTP 状态码与四位业务码映射说明**：当前后端骨架中 `ErrorCode` 仅含 `400 / 404 / 500`，`GlobalExceptionHandler#handleBiz` 直接将 `errorCode.code()` 传入 `ResponseEntity.status(...)`。落地 `1001 ~ 5999` 四位业务码前，P1 须先在 `ErrorCode` 中拆出独立的 `httpStatus`（标准三位 HTTP 状态码）与业务 `code`（四位号段）两个字段，确保 HTTP 协议状态与响应体业务码解耦。
+> **HTTP 状态码与四位业务码映射说明**：P1 已在 `ErrorCode` 中拆出独立的 `httpStatus`（标准三位 HTTP 状态码）与业务 `code`（四位号段）两个字段，`GlobalExceptionHandler#handleBiz` 分别写入 HTTP 响应状态与响应体 `code`，确保协议状态与业务码解耦（衔接 Issue #18）。
 
 **业务错误码分段规划（与 `docs/PLAN.md` 对齐）**：
 
@@ -77,8 +79,8 @@
 | --- | --- | --- | --- |
 | `0` | 通用 | `0` 成功 | 已实现（`ApiResponse`） |
 | `400 / 404 / 500` | `common/` | `INVALID_PARAM(400)`、`NOT_FOUND(404)`、`INTERNAL_ERROR(500)` | 已实现（`ErrorCode.java`） |
-| `401 / 403 / 409` | `common/` | `UNAUTHORIZED(401)`、`FORBIDDEN(403)`、`CONFLICT(409)` | **待补充** |
-| `1001 ~ 1999` | `account/`（P1） | `1001 WECHAT_LOGIN_FAILED`、`1002 INVALID_CREDENTIALS`、`1003 ACCOUNT_DISABLED`、`1004 MUST_CHANGE_PASSWORD`、`1005 USERNAME_ALREADY_EXISTS`、`1006 DATA_SCOPE_FORBIDDEN` | 待实现 |
+| `401 / 403 / 409` | `common/` | `UNAUTHORIZED(401)`、`FORBIDDEN(403)`、`CONFLICT(409)` | 已实现（`ErrorCode.java`） |
+| `1001 ~ 1999` | `account/`（P1） | `1001 WECHAT_LOGIN_FAILED`（502）、`1002 INVALID_CREDENTIALS`（401）、`1003 ACCOUNT_DISABLED`（403）、`1004 MUST_CHANGE_PASSWORD`（403）、`1005 USERNAME_ALREADY_EXISTS`（409）、`1006 DATA_SCOPE_FORBIDDEN`（403） | 已实现（`ErrorCode.java`） |
 | `2001 ~ 2999` | `dish/` & `shop/`（P2） | `2001 CANTEEN_NOT_FOUND`、`2002 STALL_NOT_FOUND`、`2003 DISH_NOT_FOUND`、`2004 STALL_DISH_DUPLICATE`、`2005 INVALID_SUPPLY_TIME_RANGE`、`2006 ARCHIVE_ALREADY_MERGED` | 待实现 |
 | `3001 ~ 3999` | `feedback/`（P3） | `3001 REVIEW_ALREADY_EXISTS_TODAY`、`3002 REVIEW_EDIT_FORBIDDEN`、`3003 TICKET_STATE_INVALID`、`3004 TICKET_CONFLICT`（乐观锁/已被他人受理）、`3005 REJECT_REASON_REQUIRED`、`3006 TICKET_NOT_OVERDUE`、`3007 REPORT_DUPLICATE` | 待实现 |
 | `4001 ~ 4999` | `cocreation/`（P4） | `4001 WANT_VOTE_ALREADY_EXISTS`、`4002 PROPOSAL_NOT_APPROVED`、`4003 TRIAL_DURATION_INVALID`（非 1~14 天）、`4004 TRIAL_ALREADY_IN_PROGRESS`、`4005 TRIAL_FEEDBACK_DUPLICATE`、`4006 TRIAL_STATE_INVALID` | 待实现 |
@@ -113,19 +115,21 @@
 
 > **状态标注说明**：本节所有接口均对应 `docs/SRS.md`（v1.0）与 `docs/Software-Design-Specification.md`，当前实现状态统一为 **`待实现`**、实测状态为 **`未实测`**。
 
-### 3.1 账号、认证与站内通知（P1：`account/`，对应 `FR-611 ~ FR-613`）
+### 3.1 账号、认证与站内通知（P1：`account/`，对应 `FR-611 ~ FR-613`，PR #24 已实现）
 
 | 方法 | 路径 | 功能说明 | 允许角色 | 核心请求参数 / Body | 关键错误码 |
 | --- | --- | --- | --- | --- | --- |
-| `POST` | `/api/auth/wechat-login` | 学生微信小程序 `code` 换取 JWT | `VISITOR` | `{ "code": "0a1b...", "nickname": "食客小王" }` | `1001`, `1003` |
-| `POST` | `/api/auth/dev-login` | H5 开发/演示测试登录（仅开发构建/本地 `dev` profile 生效，生产包与小程序在构建期彻底剔除，不作运行时开关，见 `UC-601` 备选流 2c） | `VISITOR` | `{ "mockAccountKey": "student_demo" }` | `403`, `1003` |
+| `POST` | `/api/auth/wechat-login` | 学生微信小程序 `code` 换取 JWT（载荷含 `sub/role/jti/iat/exp`） | `VISITOR` | `{ "code": "0a1b...", "nickname": "食客小王" }` | `1001`（502）, `1003` |
+| `POST` | `/api/auth/dev-login` | H5 开发/演示测试登录（仅开发构建/本地 `dev` profile + 显式开关生效，生产包与小程序在构建期彻底剔除，生产端点返 `404`，见 `UC-601` 备选流 2c） | `VISITOR` | `{ "mockAccountKey": "student_demo" }` | `400`, `404`, `1003` |
 | `POST` | `/api/auth/internal-login` | 内部账号密码登录（4 类内部角色） | `VISITOR` | `{ "username": "canteen1_admin", "password": "***" }` | `1002`, `1003` |
-| `POST` | `/api/auth/change-password` | 内部账号改密（表结构先留 `must_change_password`，完整首登改密流程待 `SRS §2.6` 补齐后落地） | 4 类内部角色 | `{ "oldPassword": "***", "newPassword": "***" }` | `1002`, `400` |
-| `GET` | `/api/auth/me` | 获取当前登录账号信息与绑定范围 | 已登录用户 | 无 | `401` |
-| `POST` | `/api/admin/accounts` | 平台运营创建内部账号（不可自注册） | `OPERATOR` | `{ "username", "initPassword", "role", "nickname", "boundCanteenId", "boundStallId" }` | `403`, `1005` |
-| `PATCH` | `/api/admin/accounts/{id}/status` | 平台运营启用/停用内部账号并吊销会话 | `OPERATOR` | `{ "status": "DISABLED" }` | `403`, `404` |
-| `GET` | `/api/notifications` | 查询当前用户站内通知分页与未读数 | 已登录用户 | Query: `isRead`, `page`, `size` | `401` |
-| `PATCH` | `/api/notifications/{id}/read` | 标记单条站内通知已读 | 通知接收本人 | 无 | `401`, `403`, `404` |
+| `POST` | `/api/auth/change-password` | 内部账号改密；成功后将 `mustChangePassword` 置为 `false` 放行常规受保护接口；原密码错误返 `401/1002` 且保留当前会话 | 4 类内部角色 | `{ "oldPassword": "***", "newPassword": "***" }` | `1002`, `1003`, `400` |
+| `GET` | `/api/auth/me` | 获取当前登录账号信息与绑定范围（首登未改密例外放行） | 已登录用户 | 无 | `401`, `1003` |
+| `POST` | `/api/admin/accounts` | 平台运营创建内部账号（不可自注册；当前由运营录入初始密码，与 `SRS UC-602`“系统生成初始凭据”的发放细节待团队统一确认） | `OPERATOR` | `{ "username", "initPassword", "role", "nickname", "boundCanteenId", "boundStallId" }` | `400`, `403`, `1005` |
+| `POST` / `PATCH` | `/api/admin/accounts/{id}/status` | 平台运营启用/停用**内部账号**并同事务吊销会话（因微信小程序 `wx.request` 不支持 `PATCH`，前端统一调 `POST`，后端保留 `PATCH` 兼容） | `OPERATOR` | `{ "status": "DISABLED" }` | `400`, `403`, `404` |
+| `GET` | `/api/notifications` | 查询当前用户站内通知分页与未读数 | 已登录用户 | Query: `isRead`, `page`, `size` | `400`, `401`, `1004` |
+| `POST` / `PATCH` | `/api/notifications/{id}/read` | 标记单条站内通知已读（因微信小程序 `wx.request` 不支持 `PATCH`，前端统一调 `POST`，后端保留 `PATCH` 兼容） | 通知接收本人 | 无 | `400`, `401`, `403`, `404`, `1004` |
+
+> **首登强制改密约束（`UC-602`）**：内部账号 `mustChangePassword = true` 时，仅放行 `GET /api/auth/me` 与 `POST /api/auth/change-password`，其余受保护业务接口由 `DataScopeChecker` 统一拦截返回 HTTP `403` + 业务码 `1004`（`MUST_CHANGE_PASSWORD`）；会话吊销校验（`401`）优先于首登改密拦截。
 
 **典型示例：`POST /api/auth/internal-login`**
 
@@ -145,11 +149,14 @@
     "expiresAt": "2026-05-01 12:00:00",
     "account": {
       "id": 12,
+      "accountType": "INTERNAL",
       "role": "CANTEEN_ADMIN",
+      "username": "xueyi_admin",
       "nickname": "学一食堂管理员",
       "mustChangePassword": true,
       "boundCanteenId": 1,
-      "boundStallId": null
+      "boundStallId": null,
+      "status": "ACTIVE"
     }
   }
 }
@@ -324,8 +331,8 @@
 | --- | --- | --- | --- | --- |
 | `GET /api/ping` | `PingController.java` 已实现，返回 `{code:0, message:"ok", data:{status:"up"}}` | `src/api/ping.ts` 调用 `request<PingResult>("/ping")`，`pages/index/index.vue` 已消费 | `pom.xml` 未引入 `springdoc-openapi`，无自动生成 OpenAPI JSON | **前后端完全一致**；待引入 OpenAPI 后补齐自动文档。 |
 | `GET /api/actuator/health` | `application.yml` 已配置仅暴露 `health` | 前端不调用 | Actuator 端点不纳入业务 OpenAPI | **符合安全收敛规范**。 |
-| 统一信封与错误处理 | `ApiResponse` 已定义；`ErrorCode` 目前仅有 `400 / 404 / 500`；`GlobalExceptionHandler` 已处理 `BizException`、参数校验、`NoResourceFoundException` 与 500 | `src/request/index.ts` 已按 `200 <= statusCode < 300 && body?.code === 0` 校验信封并抛出 `ApiError` | 未生成 | **差距 1**：后端 `ErrorCode.java` 缺少 `401 / 403 / 409` 及 `1xxx~5xxx` 业务码，且当前 `GlobalExceptionHandler#handleBiz` 直接把 `errorCode.code()` 传给 `ResponseEntity.status(...)`，新增四位业务码前须先拆分为 `httpStatus` 与业务 `code` 两字段；**差距 2**：`src/request/index.ts` 尚未自动注入 `Authorization: Bearer <token>`，也未对 `401` 响应执行清 Token 回退访客态逻辑（需由 P1 在鉴权 PR 中补齐），且 `ApiError` 在业务码非 HTTP 状态码时未保留原始 HTTP 状态码。 |
-| 6 大业务模块接口（共 55 个） | 尚未编写业务 Controller/Service/Flyway 迁移 | 尚未编写业务 `src/api/<domain>.ts` 与 Pinia Store | `springdoc-openapi` 未接入 | **差距 3（预期阶段差距）**：所有业务接口均处于设计契约阶段，按 `docs/PLAN.md` 依赖顺序由 P1 -> P2 -> P3/P4 -> P5 落地；建议在 P1 接入 `springdoc-openapi`（仅 `dev` profile 开启 Swagger UI），确保代码注解与本文档持续同步。 |
+| 统一信封与错误处理 | `ApiResponse` 已定义；`ErrorCode` 已拆分为 `httpStatus` 与业务 `code`（含 `400/401/403/404/409/500` 及 `1001~1006`）；`GlobalExceptionHandler` 已统一映射 `BizException`、参数校验、`MethodArgumentTypeMismatchException`、`NoResourceFoundException` 与 `500`；过滤器链 `401/403` 信封处理器已注册 | `src/request/index.ts` 已自动注入 `Authorization: Bearer <token>`，严格区分 `401`（清 Token 并按会话合并防抖）与 `403/1002`（保留登录态），并在类型层限制仅使用 `uni.request` 原生支持的 HTTP 方法（不发送小程序不支持的 `PATCH`） | 未生成 | **P1 公共层与前后端已对齐**；后续由 P2–P5 在 `ErrorCode` 预留号段（`2xxx~5xxx`）追加各域业务码。 |
+| 6 大业务模块接口（共 55 个） | P1 账号与通知域 **9 个接口**及 `V2__account.sql` 已实现（43 项单测与临时 MySQL 8.4 集成验证通过）；其余 P2–P5 46 个业务接口待实现 | P1 `src/api/{auth,notification,adminAccount}.ts`、`stores/auth.ts` 与 `pages/account/` 已实现；其余业务页面待实现 | `springdoc-openapi` 未接入 | **P1 已交付可联调**；P2–P5 46 个接口按 `docs/PLAN.md` 依赖顺序依次落地。 |
 
 ---
 
@@ -367,11 +374,10 @@ curl.exe -i -X POST http://localhost:8080/api/reviews -H "Content-Type: applicat
 # 校方管理员尝试调用 /reply 篡改处理结果 -> 预期 403 + {"code":403,...}
 ```
 
-### 5.4 明确标注：当前未实测接口清单
+### 5.4 明确标注：当前已实现与未实测接口清单
 
-- **已实现但本机未实时 HTTP 探活（2 个）**：`GET /api/ping`、`GET /api/actuator/health`。
-- **规划契约、尚未实现且未实测（55 个）**：
-  - 账号与通知域（9 个）：`/api/auth/wechat-login`、`/api/auth/dev-login`、`/api/auth/internal-login`、`/api/auth/change-password`、`/api/auth/me`、`/api/admin/accounts`、`/api/admin/accounts/{id}/status`、`/api/notifications`、`/api/notifications/{id}/read`。
+- **已实现骨架与 P1 账号通知域（2 + 9 = 11 个）**：`GET /api/ping`、`GET /api/actuator/health`、`/api/auth/{wechat-login,dev-login,internal-login,change-password,me}`、`/api/admin/accounts`、`/api/admin/accounts/{id}/status`（`POST`/`PATCH`）、`/api/notifications`、`/api/notifications/{id}/read`（`POST`/`PATCH`）——已完成 `MockMvc` 单测与独立 MySQL 8.4 `AccountFlywayIT` 验证；**真实微信 `jscode2session` 与微信小程序开发者工具/真机联调仍待实测**。
+- **规划契约、尚未实现且未实测（46 个）**：
   - 食堂与档口域（4 个）：`/api/canteens`、`/api/canteens/{id}`、`/api/admin/stalls`、`/api/admin/stalls/{id}`。
   - 菜品与供应域（10 个）：`/api/dishes/search`、`/api/stall-dishes/{id}`、`/api/dishes/{archiveId}/compare`、`/api/admin/stalls/{stallId}/dishes`、`/api/admin/stall-dishes/{id}/listing`、`/api/staff/stall-dishes/{id}/supply`、`/api/staff/stall-dishes/{id}/price`、`/api/ops/dish-archives/duplicates`、`/api/ops/dish-archives/merge`、`/api/ops/dish-archives/duplicates/dismiss`。
   - 结构化反馈与内容安全域（16 个）：`/api/stall-dishes/{stallDishId}/reviews`、`/api/reviews`（POST）、`/api/reviews/{id}`（PUT/DELETE）、`/api/my/feedback-tickets`、`/api/feedback-tickets`（GET）、`/api/feedback-tickets/{id}`（GET）、`/api/feedback-tickets/{id}/accept|process|reply|reject|close|supervise`、`/api/reviews/{id}/reports`、`/api/ops/reports/{id}/audit`、`/api/reviews/{id}/images/presign`。

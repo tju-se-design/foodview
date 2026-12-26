@@ -7,9 +7,9 @@ import com.foodview.common.api.ApiResponse;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -34,7 +34,10 @@ public class NotificationController {
                 CurrentUser.accountId(jwt), CurrentUser.jti(jwt), isRead, page, size));
     }
 
-    @PatchMapping("/{id}/read")
+    /**
+     * 微信小程序 wx.request 不支持 HTTP PATCH，同时支持 POST（双端主调）与 PATCH（兼容保留）。
+     */
+    @RequestMapping(value = "/{id}/read", method = {RequestMethod.POST, RequestMethod.PATCH})
     public ApiResponse<Void> markRead(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable Long id

@@ -37,6 +37,6 @@ export function getNotifications(params: { isRead?: boolean; page?: number; size
 
 export function markNotificationRead(id: number) {
   return request<null>(`/notifications/${id}/read`, {
-    method: "PATCH",
+    method: "POST",
   });
 }

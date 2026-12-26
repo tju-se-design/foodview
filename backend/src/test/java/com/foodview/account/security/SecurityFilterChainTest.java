@@ -120,6 +120,40 @@ class SecurityFilterChainTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.id").value(55));
+
+        // 账号启停同时支持 POST（微信小程序主调）与 PATCH（兼容保留），且非运营角色均在过滤层返 403
+        when(adminAccountService.updateAccountStatus(eq(1L), any(), eq(55L), any())).thenReturn(
+                new AccountVO(55L, "INTERNAL", "STALL_STAFF", "stall_u1", "窗口1", true, 1L, 1L, "DISABLED")
+        );
+        mockMvc.perform(post("/admin/accounts/55/status")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"INVALID\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+        mockMvc.perform(post("/admin/accounts/55/status")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"DISABLED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.status").value("DISABLED"));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/admin/accounts/55/status")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"DISABLED\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+
+        // 通知标读同时支持 POST（微信小程序主调）与 PATCH（兼容保留）
+        mockMvc.perform(post("/notifications/88/read")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/notifications/88/read")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(0));
     }
 
     @Test
@@ -142,6 +176,11 @@ class SecurityFilterChainTest {
     void invalidQueryAndPathParamTypesReturn400InsteadOf500() throws Exception {
         String studentToken = jwtService.issueToken(101L, AccountRole.STUDENT).token();
         mockMvc.perform(get("/notifications?page=invalid")
+                        .header("Authorization", "Bearer " + studentToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+
+        mockMvc.perform(post("/notifications/not-a-number/read")
                         .header("Authorization", "Bearer " + studentToken))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));

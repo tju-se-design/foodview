@@ -19,7 +19,7 @@ export function createInternalAccount(payload: CreateInternalAccountPayload) {
 
 export function updateAccountStatus(id: number, status: "ACTIVE" | "DISABLED") {
   return request<AccountInfo>(`/admin/accounts/${id}/status`, {
-    method: "PATCH",
+    method: "POST",
     data: { status },
   });
 }

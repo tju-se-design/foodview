@@ -217,8 +217,8 @@ com.foodview.<domain>
 1. **认证链路（Spring Security + OAuth2 Resource Server）**：
    - 学生端（微信小程序）：调用 `uni.login()` 获取临时 `code` -> 后端 `POST /api/auth/wechat-login` 调用微信 `jscode2session` 换取 `openid` -> 创建或查询 `account` -> `NimbusJwtEncoder` 签发 7 天无状态 JWT。
    - H5 演示/开发测试登录：严格遵循 `UC-601` 备选流 2c 与 `docs/PLAN.md` 约束——前端仅在 `#ifdef H5` 且开发构建模式下暴露，**生产构建期彻底剔除，不得留作运行时配置开关**；后端仅在开发构建/本地 `dev` profile 下注册对应测试端点，生产打包严禁包含该入口。
-   - 内部账号（档口员工、食堂管理员、校方管理员、平台运营）：由平台运营在后台创建，密码经 `BCryptPasswordEncoder` 加盐哈希；表结构先预留 `must_change_password` 字段，完整首登改密流程待 `SRS §2.6` 补齐后落地。
-   - **JWT 载荷极简原则**：仅携带 `sub`（`accountId`）、`role`、`jti` 与 `exp`，**严禁将 `bound_canteen_id`、`bound_stall_id` 或账号启用状态写入 Token**。
+   - 内部账号（档口员工、食堂管理员、校方管理员、平台运营）：由平台运营在后台创建，密码经 `BCryptPasswordEncoder` 加盐哈希；`must_change_password = true` 时仅放行 `GET /api/auth/me` 与 `POST /api/auth/change-password`，其余受保护业务接口返回 `403/1004`（会话吊销 `401` 优先于首登改密拦截），改密成功后置 `false` 放行。
+   - **JWT 载荷极简原则**：仅携带 `sub`（`accountId`）、`role`、`jti`、`iat` 与 `exp` 五项声明，**严禁将 `openid`、`bound_canteen_id`、`bound_stall_id` 或账号启用状态写入 Token**。
 2. **双层授权防越权**：
    - 第一层（角色粗粒度）：Controller 方法标注 `@PreAuthorize("hasAnyRole(...)")`；公开只读接口（访客可看内容）在 `SecurityFilterChain` 显式 `permitAll()`，其余写操作默认 `authenticated()`。
    - 第二层（数据范围细粒度）：所有涉及本档口或本食堂的写/查接口在 Service 入口调用 P1 `DataScopeChecker.assertStallAccess(accountId, stallId)` 或 `assertCanteenAccess(accountId, canteenId)`，每次实时查询 `account` 表的 `status` 与绑定关系——若账号已被停用或归属已调岗，立即返回 HTTP `403`（`NFR-506`）。
@@ -350,7 +350,7 @@ com.foodview.<domain>
 #### 7.3.1 认证、鉴权与异常信封协同逻辑
 
 1. **双通道登录与失败降级**：
-   - 微信登录（`POST /api/auth/wechat-login`）：服务端持 `code + appid + secret` 请求 `jscode2session`；成功则按 `wechat_openid` 查找或创建学生账号并由 `NimbusJwtEncoder` 签发 7 天无状态 JWT（载荷仅含 `sub`、`role`、`jti`、`exp`）；微信超时/拒绝授权时返回明确错误码，前端清理本地 Token 并保持访客只读态（`UC-601` 备选流 2a/2b）。
+   - 微信登录（`POST /api/auth/wechat-login`）：服务端持 `code + appid + secret` 请求 `jscode2session`；成功则按 `wechat_openid` 查找或创建学生账号并由 `NimbusJwtEncoder` 签发 7 天无状态 JWT（载荷仅含 `sub`、`role`、`jti`、`iat`、`exp` 五项声明）；微信超时/拒绝授权时返回明确错误码（`502/1001`），前端清理本地 Token 并保持访客只读态（`UC-601` 备选流 2a/2b）。
    - 内部账号登录（`POST /api/auth/internal-login`）：校验 `username`、`BCrypt` 密码哈希及 `status = 'ACTIVE'`；停用账号直接拒绝登录（`403`）。
    - H5 开发测试登录：前端通过 `#ifdef H5` 且仅在开发模式下渲染，后端通过开发配置条件注册，**生产打包构建期彻底剔除**（非运行时开关）。
 2. **`DataScopeChecker` 实时防越权算法（核心安全不变量）**：
