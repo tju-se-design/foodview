@@ -29,7 +29,7 @@
 # 1. 启动全新空库（如需清空历史数据重放 Flyway，先执行 docker compose down -v）
 docker compose up -d
 
-# 2. 启动后端（默认激活 dev profile，监听 8080，自动执行 Flyway V2~V6）
+# 2. 启动后端（默认激活 dev profile，监听 8080，自动执行当前已合入的 Flyway 迁移脚本）
 cd backend && ./mvnw spring-boot:run
 
 # 3. 启动前端 H5 开发服务（监听 5173，/api 自动代理到 8080）
@@ -93,7 +93,7 @@ ss -tlnp | grep -E ':(80|443|8080|3306)\b'
 
 ## 4. HTTPS 与微信小程序真机配置
 
-1. 为已备案域名申请 TLS 证书（如 Let's Encrypt / 云厂商免费证书），在宿主机反代（Nginx / Caddy）或扩展 `nginx.conf` 监听 `443 ssl`，并将 `80` 端口 301 重定向至 HTTPS。
+1. 为已备案域名申请 TLS 证书（如 Let's Encrypt / 云厂商免费证书）。若宿主机前置 Nginx / Caddy 负责 `443 ssl` 终止与 `80 -> 443` 301 重定向，可在 `.env.prod` 中将 `HTTP_PORT` 改为 `127.0.0.1:8088`（或宿主机内网端口）并由宿主机反代转发至该端口；也可扩展 `frontend/nginx.conf` 直接挂载证书监听 `443 ssl`。
 2. 在微信公众平台 → 开发管理 → 服务器域名中，将 `https://<your-domain>` 加入 `request` 合法域名。
 3. 构建小程序生产包并核对主包体积 `<= 2MB`：
 
@@ -104,14 +104,57 @@ VITE_API_BASE=https://<your-domain>/api pnpm build:mp-weixin
 
 ---
 
-## 5. 数据库每日冷备与恢复
+## 5. 数据库每日冷备与恢复演练
 
-在宿主机添加 `cron`（每日凌晨 03:30 备份并保留近 14 天）：
+### 5.1 每日冷备（严格校验管道失败，防止空备份误删历史）
+
+在宿主机保存独立脚本 `/usr/local/bin/foodview-backup.sh`（替换 `/path/to/foodview` 为实际部署目录）并配置 `cron`（每日凌晨 03:30 执行，保留近 14 天）：
 
 ```bash
-mkdir -p /var/backups/foodview
-# crontab -e
-30 3 * * * docker exec foodview-mysql-prod sh -c 'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines foodview' | gzip > /var/backups/foodview/foodview_$(date +\%F).sql.gz && find /var/backups/foodview -name '*.sql.gz' -mtime +14 -delete
+#!/usr/bin/env bash
+set -euo pipefail
+
+ENV_FILE="/path/to/foodview/.env.prod"
+BACKUP_DIR="/var/backups/foodview"
+mkdir -p "$BACKUP_DIR"
+
+# 从 .env.prod 读取 DB_NAME 与 MYSQL_ROOT_PASSWORD（兼容自定义库名）
+set -a
+source "$ENV_FILE"
+set +a
+DB_NAME="${DB_NAME:-foodview}"
+
+STAMP="$(date +%F_%H%M%S)"
+TMP_FILE="$BACKUP_DIR/${DB_NAME}_${STAMP}.sql.gz.tmp"
+OUT_FILE="$BACKUP_DIR/${DB_NAME}_${STAMP}.sql.gz"
+trap 'rm -f "$TMP_FILE"' EXIT
+
+# 校验管道每一步并做压缩完整性自检，成功后才原子发布并清理 14 天前旧档
+docker exec foodview-mysql-prod sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --databases "$1"' -- "$DB_NAME" \
+  | gzip -c > "$TMP_FILE"
+gzip -t "$TMP_FILE"
+test -s "$TMP_FILE"
+mv "$TMP_FILE" "$OUT_FILE"
+
+find "$BACKUP_DIR" -name "${DB_NAME}_*.sql.gz" -mtime +14 -delete
+```
+
+### 5.2 隔离恢复演练步骤
+
+建议在独立临时库或停写窗口演练恢复，确认核心表与 Flyway 迁移历史完整：
+
+```bash
+# 1. 加载环境变量
+set -a && source .env.prod && set +a
+DB_NAME="${DB_NAME:-foodview}"
+BACKUP_FILE="/var/backups/foodview/${DB_NAME}_YYYY-MM-DD_033000.sql.gz"
+
+# 2. 校验备份包完整性并恢复
+gzip -t "$BACKUP_FILE"
+gunzip -c "$BACKUP_FILE" | docker exec -i foodview-mysql-prod sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'
+
+# 3. 核对迁移版本与关键表行数
+docker exec foodview-mysql-prod sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$1" -e "SHOW TABLES; SELECT version, description, success FROM flyway_schema_history; SELECT COUNT(*) AS account_count FROM account;"' -- "$DB_NAME"
 ```
 
 ---
