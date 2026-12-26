@@ -64,7 +64,7 @@
 | `TC-AUTH-01` | `FR-611` / `UC-601` | 集成 | 学生微信登录：传入有效模拟 `code` 调用 `POST /api/auth/wechat-login` | 返回 `200` 与有效 7 天 JWT；首次登录自动在 `account` 建记录，Token 载荷仅含 `sub/role/jti/iat/exp` 五项声明 | `v0.1` |
 | `TC-AUTH-02` | `FR-611` / `UC-601` 2a/2b | 集成 + 验收 | 微信授权拒绝或 `jscode2session` 模拟超时异常 | 返回明确错误信封；前端保持访客只读态，不写入无效 Token，可继续浏览食堂与搜索菜品 | `v0.1` |
 | `TC-AUTH-03` | `FR-512` / `UC-NFR-02` | 集成 | 匿名访客不带 Token 调用 `POST /api/reviews`、`PUT /api/dishes/{archiveId}/want-vote` | `JsonAuthenticationEntryPoint` 返回 HTTP `401` + 标准 JSON 信封（非空 body） | `v0.1` |
-| `TC-AUTH-04` | `FR-612` / `UC-602` | 集成 | 运营创建 `STALL_STAFF` 账号但未传 `boundStallId`；随后传入合法 `boundStallId` 创建并停用 | 缺绑定范围返 `400` 拒绝创建；合法创建返 `200`（密码 BCrypt 哈希存储）；停用后该账号再登录返 `403` | `v0.1` |
+| `TC-AUTH-04` | `FR-612` / `UC-602` | 集成 | 运营创建 `STALL_STAFF` 账号但未传 `boundStallId`；随后传入合法 `boundStallId` 创建并停用 | 缺绑定范围返 `400` 拒绝创建；合法创建返 200，系统生成的初始密码只在创建成功时显示一次，数据库仅存 BCrypt 摘要。错配、停用档口或缺失记录不得写入账号；停用后该账号再登录返 `403` | `v0.1` |
 | `TC-AUTH-05` | `FR-613` / `UC-NFR-02` | 集成 | 持有未过期有效 Token 的档口员工账号被运营停用，或被调岗至另一档口后，立即尝试修改原档口菜品 | `DataScopeChecker` 实时查库拦截，立即返回 HTTP `403`，不依赖 Token 过期 | `v0.1` |
 | `TC-AUTH-06` | `FR-611` / `UC-601` 2c | 集成 + 构建 | 执行 `pnpm build:h5` 与生产 profile 启动后端，检查 H5 产物与测试登录端点 | 前端生产构建产物不含开发测试登录入口代码；后端生产 profile 请求测试登录端点返回 `404` | `v0.1` & `v0.3` |
 | `TC-AUTH-07` | `FR-214`、`FR-216` / `UC-204`、`UC-206` | 集成 | 用户调用 `GET /api/notifications` 查未读数与分页列表，调用 `POST /api/notifications/{id}/read`（兼容 `PATCH`）标本人通知已读；再尝试标他人通知已读 | 查询返 `200` 且未读计数准确；本人标已读返 `200`（未读数减 1）；越权标他人通知返 `403` | `v0.2` |
@@ -112,7 +112,7 @@
 | `TC-CO-04` | `FR-323` / `UC-304` | 单元（边界） | 食堂管理员发起试供，分别传入持续时长 `23h59m`、`24h00m`、`336h00m`、`336h01m` | `23h59m` 与 `336h01m` 返回 `400`（`4003`）；`24h00m` 与 `336h00m` 校验通过 | `v0.2` |
 | `TC-CO-05` | `FR-323` / `UC-304` | 集成 | 档口 1 与档口 2 均供应菜品档案 X，食堂 1 管理员为档口 1 发起试供（再尝试对档口 1 重复发起） | 档口 1 经 P2 契约置 `TRIAL_LIMITED`，**档口 2 仍保持 `AVAILABLE` 不受影响**；重复发起返 `409`（`4004`） | `v0.2` |
 | `TC-CO-06` | `FR-323` / `UC-305` | 集成 | 学生对进行中试供提交定向反馈（再测同一学生重复提交）；对已结束试供尝试提交反馈 | 首次提交返 `200`（不污染常规 `review` 表）；同一试供重复提交由 `UK` 拦截返 `409`（`4005`）；已结束试供提交返 `409`（`4006`） | `v0.2` |
-| `TC-CO-07` | `FR-324` / `UC-306` | 单元 + 集成 | 试供到期定时任务执行后查询 `GET /api/co-creation/rankings?tab=TRIAL_ENDED`（含同票数但五维均分不同的两道试供菜） | 到期仅下架目标档口、试供置 `ENDED`；排名按 `dish_archive` 想尝票降序优先，同票按试供五维均分降序 | `v0.2` |
+| `TC-CO-07` | `FR-324` / `UC-306` | 单元 + 集成 | 试供到期定时任务执行后查询 `GET /api/co-creation/rankings?tab=TRIAL_ENDED`（同票样例至少含一个跨档口多次试供的菜品档案，按该档案全部入榜试供反馈汇总） | 到期仅下架目标档口、试供置 `ENDED`；排名按 `dish_archive` 想尝票降序优先，同票按试供五维均分降序 | `v0.2` |
 | `TC-CO-08` | `FR-325` / `UC-307` | 集成 | 本食堂管理员对 `ENDED` 试供执行确认转正；他食堂管理员尝试转正 | 本食堂管理员返 `200`，试供置 `PROMOTED` 且经 P2 恢复该档口常规在售；他食堂管理员返 `403` | `v0.2` |
 | `TC-CO-09` | `FR-323`、`FR-325` / `UC-304` 4a、`UC-307` 2a | 集成 | 本食堂管理员调用 `POST /api/trials/{id}/end` 提前手动结束进行中试供，且不执行转正 | 返回 `200`，经 P2 仅下架目标档口、试供置 `ENDED` 并纳入历史排名；未转正期间该档口保持下架且历史数据留存 | `v0.2` |
 
@@ -146,9 +146,11 @@
 
 | 环境 | 运行形态 | 数据隔离策略 | 用途 |
 | --- | --- | --- | --- |
-| **本地开发/自测环境** | 宿主机 JDK 25 + Vite + Docker MySQL 8.4（`docker-compose.yml`） | 每次验证迁移前执行 `docker compose down -v && up -d` 空库重放 | 单元测试、接口联调、微信开发者工具验证 |
-| **GitHub Actions CI 环境** | `ubuntu-latest`（Temurin JDK 25 + Node 26 + pnpm 12.18.0） | 当前骨架阶段 `.github/workflows/ci.yml` 运行无库单元测试与双端构建；`v0.1` 引入数据库集成测试后，按 Issue #20 共识将**无库纯单元测试**与**带 `services: mysql:8.4` 容器的集成测试（含 Flyway 空库重放）**拆分为独立 CI job 分别执行 | 每次 Push / PR 自动门禁 |
+| **本地开发/自测环境** | 宿主机 JDK 25 + Vite + Docker MySQL 8.4（`docker-compose.yml`） | 由 Testcontainers 创建独立 MySQL 8.4 实例重放迁移，保留本地开发数据卷 | 单元测试、接口联调、微信开发者工具验证 |
+| **GitHub Actions CI 环境** | `ubuntu-latest`（Temurin JDK 25 + Node 26 + pnpm 12.18.0） | `backend-unit` 跑无库单测，`backend-integration` 在独立 Testcontainers MySQL 8.4 中重放 Flyway 并跑集成测试。两个结果均成功才通过必需检查 `backend`，前端单独验收 | 每次 Push / PR 自动门禁 |
 | **压测与生产演练环境** | 单机 Linux Docker Compose（Nginx + Backend + MySQL 8.4） | 预置 1 万学生量级可复现基准种子 SQL（仅含合成脱敏数据，严禁真实个人信息） | `UC-NFR-01` 性能压测、部署演练与答辩演示 |
+
+**账号回归边界**　AccountFlywayIT 在独立 MySQL 中验证登录、一次性初始凭据、范围绑定、通知和并发。V3 尚未合入时，食堂档口只使用测试库内的最小模拟表。TC-AUTH-03 覆盖两条匿名写路径的过滤器拦截。TC-AUTH-05 的真实调岗及原档口菜品写入仍依赖 P2。前端 tests/account.test.cjs 使用真实页面脚本和 Vue 响应式调度，模拟网络、微信和页面生命周期。模拟器、真机及 HTTPS 分开验收。
 
 ### 5.2 缺陷分级与 GitHub 跟踪闭环
 

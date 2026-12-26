@@ -19,7 +19,7 @@
 │   ├── src/main/resources/
 │   │   ├── application.yml         公共配置：端口、/api 前缀、actuator、MyBatis-Plus
 │   │   ├── application-dev.yml     本地数据源，凭据可被环境变量覆盖
-│   │   └── db/migration/           Flyway 迁移脚本，V1__xxx.sql 起，当前为空
+│   │   └── db/migration/           Flyway 迁移脚本，V2__account.sql 起
 │   ├── mvnw / mvnw.cmd             Maven wrapper
 │   └── pom.xml
 ├── frontend/                       uni-app 工程，H5 与微信小程序
@@ -97,8 +97,8 @@ was fetched separately. Closes #21.
 - 合并前要求：
   - GitHub 规则集要求 PR、至少 1 个他人的 approve，且 `backend` 与 `frontend` 两个 check 必须通过。GitHub 不允许 approve 自己的 PR，合并前必须由其他人 approve；
   - 后端改动跑过 `cd backend && mvn -q -DskipTests compile`，前端改动跑过 `cd frontend && pnpm type-check && pnpm build:h5`；
-  - 涉及表结构的改动，从空库重放一遍迁移（`docker compose down -v && docker compose up -d` 后启动后端）；
-  - CI（`.github/workflows/ci.yml`）两个 job 全绿：`backend` 跑 `./mvnw -B verify`，`frontend` 跑 `pnpm install --frozen-lockfile`、`type-check`、`build:h5`、`build:mp-weixin`。
+  - 表结构变更用临时 MySQL 8.4 空库重放。先确认 Docker 可用，再在 backend 执行 `./mvnw -B -DskipUTs=true verify`。无库单测使用 `./mvnw -B -DskipITs verify`。
+  - CI 分开执行单测 `backend-unit` 和 MySQL 8.4 空库集成测试 `backend-integration`。必需检查 `backend` 在两个任务结束后汇总，任一失败、取消或跳过均不能通过。前端 `frontend` 校验类型、账号页面回归、双端构建与产物约束。
 - 合并方式：**merge commit**（保留提交历史），规则集只允许这一种，squash 与 rebase 会被拒绝。review 期间的修改直接在分支上追加 commit 或 force-push 均可，合并前不强制整理历史。
 - 合并后删除功能分支；PR 描述或 commit footer 用 `Closes #N` 关联 issue。
 - PR 保持小而聚焦，大改动拆成多个 PR。
@@ -148,7 +148,7 @@ was fetched separately. Closes #21.
 - 未匹配的路径和未暴露的 actuator 端点走 `NoResourceFoundException`，`GlobalExceptionHandler` 里单独映射成 404；不要让它们掉进兜底的 500 分支。
 - MyBatis-Plus：Mapper 继承 `BaseMapper`，需要手写 SQL 时把 XML 放 `src/main/resources/mapper/`；实体字段用 `camelCase`，靠下划线映射对上库里的 `snake_case`。分页用 MyBatis-Plus 的插件，不自己写 `limit`。
 - 库名 `foodview`，字符集 `utf8mb4` / `utf8mb4_0900_ai_ci`。本地凭据 `foodview` / `foodview` 写在 `docker-compose.yml` 与 `application-dev.yml` 里，仅限本地。生产走环境变量 `DB_URL` / `DB_USERNAME` / `DB_PASSWORD`，禁止把真实凭据提交进仓库。
-- **禁止 `ddl-auto`**。建表只走 Flyway：`backend/src/main/resources/db/migration/V1__xxx.sql`，版本号递增，已提交的迁移文件不改内容，要改就加新版本。
+- **禁止 `ddl-auto`**。建表只走 Flyway：`backend/src/main/resources/db/migration/V2__account.sql`，版本号递增，已提交的迁移文件不改内容，要改就加新版本。
 - 表名、字段名 `snake_case`；表名用单数（`shop`、`review_image`）。主键 `BIGINT AUTO_INCREMENT`；时间字段 `created_at` / `updated_at`，`DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP`，`updated_at` 加 `ON UPDATE CURRENT_TIMESTAMP`。
 - Spring Boot 4.1 的 starter 名字与 3.x 不同：web 是 `spring-boot-starter-webmvc`，迁移是 `spring-boot-starter-flyway`，测试依赖是它们各自的 `-test` 变体。查资料时注意版本。
 - Java 25 上 Lombok 会打印 `sun.misc.Unsafe` 弃用警告，属于正常现象，不要去消除它。Lombok 版本由 Boot 的 dependency management 管，不单独指定。
@@ -171,7 +171,7 @@ was fetched separately. Closes #21.
 | 事项 | 现状 | 备注 |
 | --- | --- | --- |
 | `account` / `dish` / `review` 等业务表 | 已定型，按域推进 | 依据 [docs/Software-Design-Specification.md](docs/Software-Design-Specification.md) §4.2 与 [docs/PLAN.md](docs/PLAN.md)，按五人分工通过 Flyway `V2__account.sql` ~ `V6__analytics.sql` 递增建表与索引（已提交迁移严禁回改，每次变更须空库重放校验） |
-| 登录鉴权 | 已选型，P1 落地中 | Spring Security + OAuth2 Resource Server（无状态 HS256 JWT，7 天有效，载荷仅含 `sub/role/jti/iat/exp`）配合实时查库 `DataScopeChecker` 与 `user_session` 吊销审计；落地清单见 [docs/PLAN.md](docs/PLAN.md) |
+| 登录鉴权 | 账号底座已随 #24 合入 | Spring Security + OAuth2 Resource Server（无状态 HS256 JWT，7 天有效，载荷仅含 `sub/role/jti/iat/exp`）配合实时查库 `DataScopeChecker` 与 `user_session` 吊销审计；落地清单见 [docs/PLAN.md](docs/PLAN.md) |
 | Redis | 未接入 | 先不加依赖 |
 | 对象存储（图片上传） | 未选型 | 本地先落磁盘也不做，等有上传需求 |
 | 接口文档与前端类型生成 | 未接入 | springdoc + `openapi-typescript` 是候选方案 |

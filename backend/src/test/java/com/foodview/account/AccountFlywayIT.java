@@ -9,25 +9,8 @@ import com.foodview.account.mapper.UserSessionMapper;
 import com.foodview.account.security.DataScopeChecker;
 import com.foodview.account.security.JwtService;
 import com.foodview.account.service.NotificationService;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.MethodOrderer;
-import org.junit.jupiter.api.Order;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.TestMethodOrder;
-import org.mockito.Mockito;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.http.MediaType;
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.TestPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
-
+import com.foodview.account.service.StubWeChatAuthClient;
+import com.foodview.account.service.WeChatAuthClient;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -36,6 +19,33 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.mockito.Mockito;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Bean;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.mysql.MySQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -54,18 +64,49 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 依赖真实 MySQL 8.4 的空库 Flyway 迁移与鉴权闭环集成测试（Failsafe *IT 命名，与纯单测分层执行）。
- * 覆盖 TC-AUTH-01 ~ 05、TC-AUTH-07、TC-NFR-03、FR-612 初始运营引导，以及确定性事务顺序并发校验。
+ * 验证 TC-AUTH-01～05 的账号与鉴权部分、TC-AUTH-07、TC-NFR-03 及并发事务顺序。菜品写接口需 P2 联调。
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("dev")
+@Testcontainers
+@ActiveProfiles("it")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @TestPropertySource(properties = {
+        "foodview.wechat.stub-enabled=true",
         "foodview.bootstrap.operator-username=it_root_op",
         "foodview.bootstrap.operator-password=ItRootOp#2026",
         "foodview.bootstrap.operator-nickname=集成测试运营"
 })
 class AccountFlywayIT {
+
+    @TestConfiguration
+    static class WechatFixture {
+        @Bean
+        WeChatAuthClient testWechat() {
+            return new StubWeChatAuthClient();
+        }
+    }
+
+    @Container
+    static final MySQLContainer mysql = new MySQLContainer("mysql:8.4")
+            .withDatabaseName("foodview_it")
+            .withEnv("TZ", "Asia/Shanghai");
+
+    @DynamicPropertySource
+    static void isolatedDatabase(DynamicPropertyRegistry registry) {
+        // 连接及迁移均使用本次测试容器，避免继承开发库设置。
+        for (String prefix : List.of("spring.datasource.", "spring.flyway.")) {
+            registry.add(prefix + "url", mysql::getJdbcUrl);
+            registry.add(prefix + "password", mysql::getPassword);
+        }
+        registry.add("spring.datasource.username", mysql::getUsername);
+        registry.add("spring.flyway.user", mysql::getUsername);
+        String testKey = java.util.UUID.randomUUID().toString();
+        registry.add("foodview.jwt.secret", () -> testKey);
+    }
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @Autowired
     private MockMvc mockMvc;
@@ -91,6 +132,17 @@ class AccountFlywayIT {
     @MockitoSpyBean
     private DataScopeChecker dataScopeChecker;
 
+    // V3 尚未合入时，仅在本次隔离容器中模拟 SDS §4.2.2 需要的列。
+    @BeforeAll
+    static void seedScope(@Autowired JdbcTemplate db) {
+        if (db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '3'", Integer.class) == 0) {
+            db.execute("CREATE TABLE canteen (id BIGINT PRIMARY KEY)");
+            db.execute("CREATE TABLE stall (id BIGINT PRIMARY KEY, canteen_id BIGINT, status VARCHAR(16))");
+            db.execute("INSERT INTO canteen VALUES (1), (2)");
+            db.execute("INSERT INTO stall VALUES (1, 1, 'ACTIVE'), (2, 2, 'ACTIVE'), (3, 1, 'INACTIVE')");
+        }
+    }
+
     @AfterEach
     void resetSpies() {
         Mockito.reset(passwordEncoder, jwtService, dataScopeChecker);
@@ -112,6 +164,16 @@ class AccountFlywayIT {
         mockMvc.perform(get("/auth/me"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value(401));
+
+        mockMvc.perform(post("/reviews")).andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(401));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/dishes/1/want-vote"))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value(401));
+
+        mockMvc.perform(post("/auth/internal-login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"test\",\"password\":\"test\",\"clientType\":\"UNKNOWN\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(400));
 
         // 3. 学生微信登录成功与失败降级（TC-AUTH-01 / TC-AUTH-02）
         MvcResult wxRes = mockMvc.perform(post("/auth/wechat-login")
@@ -192,34 +254,59 @@ class AccountFlywayIT {
         mockMvc.perform(post("/admin/accounts")
                         .header("Authorization", "Bearer " + opToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"it_bad_staff\",\"initPassword\":\"Pass#1234\",\"role\":\"STALL_STAFF\",\"nickname\":\"缺档口\",\"boundCanteenId\":1}"))
+                        .content("{\"username\":\"it_bad_staff\",\"role\":\"STALL_STAFF\",\"nickname\":\"缺档口\",\"boundCanteenId\":1}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
+
+        for (String binding : List.of("99,1", "1,99", "1,2", "1,3")) {
+            String[] ids = binding.split(",");
+            mockMvc.perform(post("/admin/accounts").header("Authorization", "Bearer " + opToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"username":"it_invalid","nickname":"invalid","role":"STALL_STAFF",
+                                     "boundCanteenId":%s,"boundStallId":%s}
+                                    """.formatted(ids[0], ids[1])))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value(400));
+        }
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM account WHERE username='it_invalid'", Integer.class));
 
         MvcResult staffCreateRes = mockMvc.perform(post("/admin/accounts")
                         .header("Authorization", "Bearer " + opToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"it_staff_01\",\"initPassword\":\"Pass#1234\",\"role\":\"STALL_STAFF\",\"nickname\":\"集测档口员工\",\"boundCanteenId\":1,\"boundStallId\":1}"))
+                        .content("{\"username\":\"it_staff_01\",\"role\":\"STALL_STAFF\",\"nickname\":\"集测档口员工\",\"boundCanteenId\":1,\"boundStallId\":1}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.role").value("STALL_STAFF"))
                 .andReturn();
-        long staffId = objectMapper.readTree(staffCreateRes.getResponse().getContentAsString())
-                .path("data").path("id").asLong();
+        JsonNode staff = objectMapper.readTree(staffCreateRes.getResponse().getContentAsString()).path("data");
+        long staffId = staff.path("id").asLong();
+        String initial = staff.path("initialPassword").asText();
+        assertTrue(initial.length() >= 16);
+        assertTrue(passwordEncoder.matches(initial, accountMapper.selectById(staffId).getPasswordHash()));
 
         mockMvc.perform(post("/admin/accounts")
                         .header("Authorization", "Bearer " + opToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"it_staff_01\",\"initPassword\":\"Pass#1234\",\"role\":\"STALL_STAFF\",\"nickname\":\"重名\",\"boundCanteenId\":1,\"boundStallId\":1}"))
+                        .content("{\"username\":\"it_staff_01\",\"role\":\"STALL_STAFF\",\"nickname\":\"重名\",\"boundCanteenId\":1,\"boundStallId\":1}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value(1005));
 
         MvcResult staffLoginRes = mockMvc.perform(post("/auth/internal-login")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"it_staff_01\",\"password\":\"Pass#1234\"}"))
+                        .content("{\"username\":\"it_staff_01\",\"password\":\"" + initial + "\",\"clientType\":\"MP_WEIXIN\"}"))
                 .andExpect(status().isOk())
                 .andReturn();
+        assertEquals("MP_WEIXIN", sessionsOf(staffId).getFirst().getClientType());
+        assertFalse(staffLoginRes.getResponse().getContentAsString().contains(initial));
         String staffToken = objectMapper.readTree(staffLoginRes.getResponse().getContentAsString())
                 .path("data").path("token").asText();
+
+        mockMvc.perform(get("/auth/me").header("Authorization", "Bearer " + staffToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.initialPassword").doesNotExist());
+
+        jdbc.update("UPDATE user_session SET expired_at = '2001-01-01 00:00:00' WHERE account_id = ?", staffId);
+        mockMvc.perform(get("/auth/me").header("Authorization", "Bearer " + staffToken))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value(401));
+        jdbc.update("UPDATE user_session SET expired_at = DATE_ADD(issued_at, INTERVAL 7 DAY) WHERE account_id = ?", staffId);
 
         // 停用走 POST（小程序主调）、复启走 PATCH（兼容保留），两种 HTTP 方法均须一致生效
         mockMvc.perform(post("/admin/accounts/" + staffId + "/status")
@@ -285,7 +372,9 @@ class AccountFlywayIT {
             // =========================================================================
             // 场景 A1：登录先取得行锁并签发会话，停用阻塞在 FOR UPDATE 后提交
             // =========================================================================
-            long loginFirstAccId = createCanteenAdmin(opToken, "it_det_login_first", "Pass#Login1");
+            JsonNode loginFirstCreated = createCanteenAdmin(opToken, "it_det_login_first");
+            long loginFirstAccId = loginFirstCreated.path("id").asLong();
+            String loginFirstPassword = loginFirstCreated.path("initialPassword").asText();
             CountDownLatch loginHoldsLock = new CountDownLatch(1);
             doAnswer(inv -> {
                 Object issued = inv.callRealMethod();
@@ -296,7 +385,7 @@ class AccountFlywayIT {
 
             Future<MvcResult> a1Login = pool.submit(() -> mockMvc.perform(post("/auth/internal-login")
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"username\":\"it_det_login_first\",\"password\":\"Pass#Login1\"}"))
+                            .content("{\"username\":\"it_det_login_first\",\"password\":\"" + loginFirstPassword + "\"}"))
                     .andReturn());
             Future<MvcResult> a1Disable = pool.submit(() -> {
                 assertTrue(loginHoldsLock.await(5, TimeUnit.SECONDS));
@@ -336,7 +425,9 @@ class AccountFlywayIT {
             // =========================================================================
             // 场景 A2：登录校验密码后暂停，停用先取得行锁提交 -> 登录必须返 403/1003 且 0 会话写入
             // =========================================================================
-            long disableFirstAccId = createCanteenAdmin(opToken, "it_det_dis_first", "Pass#Dis1");
+            JsonNode disableFirstCreated = createCanteenAdmin(opToken, "it_det_dis_first");
+            long disableFirstAccId = disableFirstCreated.path("id").asLong();
+            String disableFirstPassword = disableFirstCreated.path("initialPassword").asText();
             CountDownLatch a2PwdVerified = new CountDownLatch(1);
             CountDownLatch a2DisableDone = new CountDownLatch(1);
             doAnswer(inv -> {
@@ -344,11 +435,11 @@ class AccountFlywayIT {
                 a2PwdVerified.countDown();
                 assertTrue(a2DisableDone.await(5, TimeUnit.SECONDS));
                 return matched;
-            }).when(passwordEncoder).matches(eq("Pass#Dis1"), any());
+            }).when(passwordEncoder).matches(eq(disableFirstPassword), any());
 
             Future<MvcResult> a2Login = pool.submit(() -> mockMvc.perform(post("/auth/internal-login")
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"username\":\"it_det_dis_first\",\"password\":\"Pass#Dis1\"}"))
+                            .content("{\"username\":\"it_det_dis_first\",\"password\":\"" + disableFirstPassword + "\"}"))
                     .andReturn());
             Future<MvcResult> a2Disable = pool.submit(() -> {
                 assertTrue(a2PwdVerified.await(5, TimeUnit.SECONDS));
@@ -370,8 +461,10 @@ class AccountFlywayIT {
             // =========================================================================
             // 场景 B1（第 3 项核心）：旧密码登录完成校验后暂停 -> 改密提交 -> 旧密码登录返 401/1002 且不新增会话
             // =========================================================================
-            long pwdFirstAccId = createCanteenAdmin(opToken, "it_det_pwd_first", "OldPwd#301");
-            String b1ActiveToken = internalLoginAndGetToken("it_det_pwd_first", "OldPwd#301");
+            JsonNode pwdFirstCreated = createCanteenAdmin(opToken, "it_det_pwd_first");
+            long pwdFirstAccId = pwdFirstCreated.path("id").asLong();
+            String pwdFirstPassword = pwdFirstCreated.path("initialPassword").asText();
+            String b1ActiveToken = internalLoginAndGetToken("it_det_pwd_first", pwdFirstPassword);
             assertEquals(1, sessionsOf(pwdFirstAccId).size());
 
             CountDownLatch b1LoginVerified = new CountDownLatch(1);
@@ -384,13 +477,13 @@ class AccountFlywayIT {
                     assertTrue(b1ChangePwdDone.await(5, TimeUnit.SECONDS));
                 }
                 return matched;
-            }).when(passwordEncoder).matches(eq("OldPwd#301"), any());
+            }).when(passwordEncoder).matches(eq(pwdFirstPassword), any());
 
             Future<MvcResult> b1OldLogin = pool.submit(() -> {
                 b1PausedThread.set(Thread.currentThread());
                 return mockMvc.perform(post("/auth/internal-login")
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"username\":\"it_det_pwd_first\",\"password\":\"OldPwd#301\"}"))
+                                .content("{\"username\":\"it_det_pwd_first\",\"password\":\"" + pwdFirstPassword + "\"}"))
                         .andReturn();
             });
             Future<MvcResult> b1ChangePwd = pool.submit(() -> {
@@ -398,7 +491,7 @@ class AccountFlywayIT {
                 MvcResult res = mockMvc.perform(post("/auth/change-password")
                                 .header("Authorization", "Bearer " + b1ActiveToken)
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"oldPassword\":\"OldPwd#301\",\"newPassword\":\"NewPwd#302\"}"))
+                                .content("{\"oldPassword\":\"" + pwdFirstPassword + "\",\"newPassword\":\"NewPwd#302\"}"))
                         .andReturn();
                 b1ChangePwdDone.countDown();
                 return res;
@@ -421,8 +514,10 @@ class AccountFlywayIT {
             // =========================================================================
             // 场景 B2（第 3 项反向顺序）：登录先取得行锁提交 -> 改密随后提交；区分既有会话与改密后新会话
             // =========================================================================
-            long loginBeforePwdAccId = createCanteenAdmin(opToken, "it_det_login_b_pwd", "OldPwd#401");
-            String b2ExistingToken = internalLoginAndGetToken("it_det_login_b_pwd", "OldPwd#401");
+            JsonNode loginBeforePwdCreated = createCanteenAdmin(opToken, "it_det_login_b_pwd");
+            long loginBeforePwdAccId = loginBeforePwdCreated.path("id").asLong();
+            String loginBeforePwdPassword = loginBeforePwdCreated.path("initialPassword").asText();
+            String b2ExistingToken = internalLoginAndGetToken("it_det_login_b_pwd", loginBeforePwdPassword);
             CountDownLatch b2LoginHoldsLock = new CountDownLatch(1);
             doAnswer(inv -> {
                 Object issued = inv.callRealMethod();
@@ -433,14 +528,14 @@ class AccountFlywayIT {
 
             Future<MvcResult> b2ConcurrentLogin = pool.submit(() -> mockMvc.perform(post("/auth/internal-login")
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"username\":\"it_det_login_b_pwd\",\"password\":\"OldPwd#401\"}"))
+                            .content("{\"username\":\"it_det_login_b_pwd\",\"password\":\"" + loginBeforePwdPassword + "\"}"))
                     .andReturn());
             Future<MvcResult> b2ChangePwd = pool.submit(() -> {
                 assertTrue(b2LoginHoldsLock.await(5, TimeUnit.SECONDS));
                 return mockMvc.perform(post("/auth/change-password")
                                 .header("Authorization", "Bearer " + b2ExistingToken)
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"oldPassword\":\"OldPwd#401\",\"newPassword\":\"NewPwd#402\"}"))
+                                .content("{\"oldPassword\":\"" + loginBeforePwdPassword + "\",\"newPassword\":\"NewPwd#402\"}"))
                         .andReturn();
             });
 
@@ -468,7 +563,7 @@ class AccountFlywayIT {
             // 改密后用旧密码再次登录必须拒绝（401/1002），会话数不变
             mockMvc.perform(post("/auth/internal-login")
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"username\":\"it_det_login_b_pwd\",\"password\":\"OldPwd#401\"}"))
+                            .content("{\"username\":\"it_det_login_b_pwd\",\"password\":\"" + loginBeforePwdPassword + "\"}"))
                     .andExpect(status().isUnauthorized())
                     .andExpect(jsonPath("$.code").value(1002));
             assertEquals(2, sessionsOf(loginBeforePwdAccId).size());
@@ -480,8 +575,10 @@ class AccountFlywayIT {
             // =========================================================================
             // 场景 C1：改密先取得行锁提交 -> 停用随后提交（密码更新保留 + 终态 DISABLED + 会话吊销）
             // =========================================================================
-            long c1AccId = createCanteenAdmin(opToken, "it_det_chgpwd_first", "InitPwd#501");
-            String c1Token = internalLoginAndGetToken("it_det_chgpwd_first", "InitPwd#501");
+            JsonNode c1Created = createCanteenAdmin(opToken, "it_det_chgpwd_first");
+            long c1AccId = c1Created.path("id").asLong();
+            String c1Password = c1Created.path("initialPassword").asText();
+            String c1Token = internalLoginAndGetToken("it_det_chgpwd_first", c1Password);
             CountDownLatch c1ChgPwdHoldsLock = new CountDownLatch(1);
             doAnswer(inv -> {
                 Object encoded = inv.callRealMethod();
@@ -493,7 +590,7 @@ class AccountFlywayIT {
             Future<MvcResult> c1ChangePwd = pool.submit(() -> mockMvc.perform(post("/auth/change-password")
                             .header("Authorization", "Bearer " + c1Token)
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"oldPassword\":\"InitPwd#501\",\"newPassword\":\"NextPwd#502\"}"))
+                            .content("{\"oldPassword\":\"" + c1Password + "\",\"newPassword\":\"NextPwd#502\"}"))
                     .andReturn());
             Future<MvcResult> c1Disable = pool.submit(() -> {
                 assertTrue(c1ChgPwdHoldsLock.await(5, TimeUnit.SECONDS));
@@ -519,8 +616,10 @@ class AccountFlywayIT {
             // =========================================================================
             // 场景 C2：改密会话校验后暂停 -> 停用先提交 -> 改密必须返 403/1003 且密码与首登标记均未变更
             // =========================================================================
-            long c2AccId = createCanteenAdmin(opToken, "it_det_dis_b_chgpwd", "InitPwd#601");
-            String c2Token = internalLoginAndGetToken("it_det_dis_b_chgpwd", "InitPwd#601");
+            JsonNode c2Created = createCanteenAdmin(opToken, "it_det_dis_b_chgpwd");
+            long c2AccId = c2Created.path("id").asLong();
+            String c2Password = c2Created.path("initialPassword").asText();
+            String c2Token = internalLoginAndGetToken("it_det_dis_b_chgpwd", c2Password);
             CountDownLatch c2SessionChecked = new CountDownLatch(1);
             CountDownLatch c2DisableDone = new CountDownLatch(1);
             doAnswer(inv -> {
@@ -533,7 +632,7 @@ class AccountFlywayIT {
             Future<MvcResult> c2ChangePwd = pool.submit(() -> mockMvc.perform(post("/auth/change-password")
                             .header("Authorization", "Bearer " + c2Token)
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"oldPassword\":\"InitPwd#601\",\"newPassword\":\"NextPwd#602\"}"))
+                            .content("{\"oldPassword\":\"" + c2Password + "\",\"newPassword\":\"NextPwd#602\"}"))
                     .andReturn());
             Future<MvcResult> c2Disable = pool.submit(() -> {
                 assertTrue(c2SessionChecked.await(5, TimeUnit.SECONDS));
@@ -552,7 +651,7 @@ class AccountFlywayIT {
 
             AccountEntity c2Acc = accountMapper.selectById(c2AccId);
             assertEquals("DISABLED", c2Acc.getStatus());
-            assertTrue(passwordEncoder.matches("InitPwd#601", c2Acc.getPasswordHash()), "停用先提交时密码不得被修改");
+            assertTrue(passwordEncoder.matches(c2Password, c2Acc.getPasswordHash()), "停用先提交时密码不得被修改");
             assertTrue(c2Acc.getMustChangePassword(), "停用先提交时首登标记不得被清除");
             List<UserSessionEntity> c2Sessions = sessionsOf(c2AccId);
             assertEquals(1, c2Sessions.size());
@@ -595,17 +694,16 @@ class AccountFlywayIT {
         }
     }
 
-    private long createCanteenAdmin(String opToken, String username, String initPassword) throws Exception {
+    private JsonNode createCanteenAdmin(String opToken, String username) throws Exception {
         MvcResult created = mockMvc.perform(post("/admin/accounts")
                         .header("Authorization", "Bearer " + opToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"" + username + "\",\"initPassword\":\"" + initPassword
+                        .content("{\"username\":\"" + username
                                 + "\",\"role\":\"CANTEEN_ADMIN\",\"nickname\":\"并发测试\",\"boundCanteenId\":1}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
                 .andReturn();
-        return objectMapper.readTree(created.getResponse().getContentAsString())
-                .path("data").path("id").asLong();
+        return objectMapper.readTree(created.getResponse().getContentAsString()).path("data");
     }
 
     private String internalLoginAndGetToken(String username, String password) throws Exception {

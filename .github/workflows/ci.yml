@@ -11,8 +11,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # 保留必选检查名 backend：纯单元测试（无库快速反馈）+ JaCoCo 覆盖率报告
+  # 原规则只要求 backend 和 frontend。任一后端任务未成功时，必需检查必须失败。
   backend:
+    needs: [backend-unit, backend-integration]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both backend checks
+        env:
+          UNIT_RESULT: ${{ needs.backend-unit.result }}
+          IT_RESULT: ${{ needs.backend-integration.result }}
+        run: test "$UNIT_RESULT" = success && test "$IT_RESULT" = success
+
+  backend-unit:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -34,28 +45,12 @@ jobs:
         with:
           name: backend-jacoco-report
           path: backend/target/site/jacoco
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   # 独立连库集成测试 job：全新空库 MySQL 8.4 + Flyway 迁移重放 + *IT 集成用例
   backend-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: foodview
-          MYSQL_DATABASE: foodview
-          MYSQL_USER: foodview
-          MYSQL_PASSWORD: foodview
-          TZ: Asia/Shanghai
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pfoodview"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=30
     steps:
       - uses: actions/checkout@v7
 
@@ -67,11 +62,7 @@ jobs:
 
       - name: Run Flyway and MySQL integration tests
         working-directory: backend
-        env:
-          DB_URL: jdbc:mysql://127.0.0.1:3306/foodview
-          DB_USERNAME: foodview
-          DB_PASSWORD: foodview
-        run: ./mvnw -B -DskipUTs=true verify
+        run: docker info > /dev/null && ./mvnw -B -DskipUTs=true verify
 
       - name: Upload integration JaCoCo report
         if: always()
@@ -79,7 +70,7 @@ jobs:
         with:
           name: backend-jacoco-integration-report
           path: backend/target/site/jacoco
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   frontend:
     runs-on: ubuntu-latest
@@ -104,6 +95,10 @@ jobs:
       - name: Type check
         working-directory: frontend
         run: pnpm type-check
+
+      - name: Account page regressions
+        working-directory: frontend
+        run: node --test tests/account.test.cjs
 
       - name: Build H5
         working-directory: frontend

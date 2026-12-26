@@ -19,7 +19,7 @@ FoodView is a split frontend and backend web application. `frontend/` is one uni
 │   ├── src/main/resources/
 │   │   ├── application.yml         Port, /api prefix, actuator, MyBatis-Plus
 │   │   ├── application-dev.yml     Local datasource, overridable through environment variables
-│   │   └── db/migration/           Flyway migrations, starting at V1__xxx.sql, empty for now
+│   │   └── db/migration/           Flyway migrations, starting at V2__account.sql
 │   ├── mvnw, mvnw.cmd              Maven wrapper
 │   └── pom.xml
 ├── frontend/                       uni-app project for H5 and WeChat mini program
@@ -95,8 +95,8 @@ was fetched separately. Closes #21.
 - Before merging:
   - The repository ruleset requires a pull request, at least one approving review from another person, and both the `backend` and `frontend` checks. GitHub does not allow approving your own pull request, so another person must approve before merging.
   - Backend changes pass `cd backend && mvn -q -DskipTests compile`; frontend changes pass `cd frontend && pnpm type-check && pnpm build:h5`.
-  - Changes that touch table structure replay the migrations from an empty database (`docker compose down -v && docker compose up -d`, then start the backend).
-  - Both jobs in `.github/workflows/ci.yml` pass: `backend` runs `./mvnw -B verify`, `frontend` runs `pnpm install --frozen-lockfile`, `type-check`, `build:h5` and `build:mp-weixin`.
+  - Verify migrations in a disposable MySQL 8.4 container with Docker running and `cd backend && ./mvnw -B -DskipUTs=true verify`. Use `-DskipITs` for unit tests without Docker.
+  - CI runs unit tests (`backend-unit`) and Flyway/MySQL 8.4 tests (`backend-integration`) separately. The required `backend` check runs even if a dependency fails or is skipped and succeeds only when both pass. `frontend` checks types, account page tests, both builds and bundle constraints.
 - Merge with a merge commit to keep the history. The ruleset allows that method only, so squash and rebase merges are rejected.
 - Follow-up commits on the branch during review are fine, and force-pushing is fine. History does not need tidying before merge.
 - Delete the branch after merging. Link the issue with `Closes #N` in the pull request description or a commit footer.
@@ -147,7 +147,7 @@ was fetched separately. Closes #21.
 - Unmatched paths and unexposed actuator endpoints arrive as `NoResourceFoundException`. `GlobalExceptionHandler` maps them to 404 on their own; never let them reach the catch-all branch and come back as 500.
 - MyBatis-Plus: mappers extend `BaseMapper`. Put hand-written SQL in XML files under `src/main/resources/mapper/`. Entity fields are `camelCase` and map to `snake_case` columns by the underscore setting. Page with the MyBatis-Plus plugin instead of writing `limit` by hand.
 - The database is `foodview` with `utf8mb4` / `utf8mb4_0900_ai_ci`. Local credentials `foodview` / `foodview` live in `docker-compose.yml` and `application-dev.yml` and are local only. Production reads `DB_URL`, `DB_USERNAME` and `DB_PASSWORD` from the environment. Never commit real credentials.
-- No `ddl-auto`. Table structure changes only through Flyway at `backend/src/main/resources/db/migration/V1__xxx.sql`, with increasing version numbers. A committed migration is never edited; add a new version instead.
+- No `ddl-auto`. Table structure changes only through Flyway at `backend/src/main/resources/db/migration/V2__account.sql`, with increasing version numbers. A committed migration is never edited; add a new version instead.
 - Table and column names are `snake_case` and tables are singular (`shop`, `review_image`). Primary keys are `BIGINT AUTO_INCREMENT`. Timestamps are `created_at` and `updated_at`, both `DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP`, with `ON UPDATE CURRENT_TIMESTAMP` on `updated_at`.
 - Spring Boot 4.1 renamed starters compared with 3.x: web is `spring-boot-starter-webmvc`, migrations are `spring-boot-starter-flyway`, and test dependencies are the matching `-test` variants. Check the version when following online examples.
 - Lombok prints a `sun.misc.Unsafe` deprecation warning on Java 25. That is expected; do not try to silence it. Boot's dependency management owns the Lombok version, so never pin it by hand.
@@ -170,7 +170,7 @@ Every item below is postponed on purpose. Update this table before writing the c
 | Item | Status | Notes |
 | --- | --- | --- |
 | Business tables (`account`, `dish`, `review`, ...) | Decided, rolling out by domain | Following [docs/Software-Design-Specification.md](docs/Software-Design-Specification.md) §4.2 and [docs/PLAN.md](docs/PLAN.md), create tables and indexes incrementally via Flyway `V2__account.sql` ~ `V6__analytics.sql` per domain owner (never edit committed migrations; replay from an empty database on every schema change) |
-| Authentication | Chosen, P1 implementing | Spring Security + OAuth2 Resource Server (stateless HS256 JWT, 7-day expiry, minimal claims `sub/role/jti/iat/exp`) paired with real-time DB checks in `DataScopeChecker` and `user_session` revocation audit; see [docs/PLAN.md](docs/PLAN.md) |
+| Authentication | Account foundation merged in #24 | Spring Security + OAuth2 Resource Server (stateless HS256 JWT, 7-day expiry, minimal claims `sub/role/jti/iat/exp`) paired with real-time DB checks in `DataScopeChecker` and `user_session` revocation audit; see [docs/PLAN.md](docs/PLAN.md) |
 | Redis | Not wired | No dependency yet |
 | Object storage for uploads | Undecided | Not even local disk storage until uploading is a real requirement |
 | API docs and frontend type generation | Not wired | springdoc plus `openapi-typescript` is the candidate |
