@@ -141,47 +141,154 @@ find "$BACKUP_DIR" -name "${DB_NAME}_*.sql.gz" -mtime +14 -delete
 
 ### 5.2 隔离恢复演练（严禁在生产容器执行）
 
-演练必须启动**独立临时 MySQL 8.4 容器与匿名卷**，绝不连接生产容器 `foodview-mysql-prod` 或挂载生产数据卷：
+演练必须启动**独立临时 MySQL 8.4 容器与匿名卷**，全程启用 `set -euo pipefail`，按本次创建的容器 ID 操作和清理，设置就绪超时与硬校验门禁（绝不连接生产容器 `foodview-mysql-prod` 或挂载生产数据卷）：
 
 ```bash
-# 1. 指定待验备份包与独立临时容器（仅用于演练，不接生产网络）
-DB_NAME="foodview"
-BACKUP_FILE="/var/backups/foodview/${DB_NAME}_YYYY-MM-DD_033000.sql.gz"
-DRILL_PASS="drill_temp_pass_only"
+#!/usr/bin/env bash
+set -euo pipefail
 
+DB_NAME="${DB_NAME:-foodview}"
+BACKUP_FILE="${BACKUP_FILE:-/var/backups/foodview/${DB_NAME}_YYYY-MM-DD_033000.sql.gz}"
+EXPECTED_FLYWAY_VERSION="${EXPECTED_FLYWAY_VERSION:-2}"
+EXPECTED_MIN_ACCOUNTS="${EXPECTED_MIN_ACCOUNTS:-1}"
+WAIT_TIMEOUT_SEC="${WAIT_TIMEOUT_SEC:-60}"
+DRILL_PASS="drill_temp_pass_only"
+DRILL_CID=""
+
+cleanup() {
+  if [[ -n "$DRILL_CID" ]]; then
+    docker rm -fv "$DRILL_CID" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
+# 1. 先核验备份文件存在且压缩完整，损坏备份立即中止
+test -s "$BACKUP_FILE"
 gzip -t "$BACKUP_FILE"
-docker run -d --rm --name foodview-mysql-restore-drill \
+
+# 2. 启动独立临时容器与匿名卷（不使用固定容器名，避免撞名误操作；始终按 DRILL_CID 管控）
+DRILL_CID="$(docker run -d \
   -e MYSQL_ROOT_PASSWORD="$DRILL_PASS" \
   -e TZ=Asia/Shanghai \
-  mysql:8.4 --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
+  mysql:8.4 --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci)"
 
-# 2. 等待临时容器就绪后导入备份（绝不写入 foodview-mysql-prod）
-until docker exec foodview-mysql-restore-drill mysqladmin ping -h 127.0.0.1 -uroot -p"$DRILL_PASS" --silent; do sleep 2; done
-gunzip -c "$BACKUP_FILE" | docker exec -i foodview-mysql-restore-drill sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'
+# 3. 带超时与容器存活检测的就绪等待（启动异常或超时立即报错退出）
+DEADLINE=$((SECONDS + WAIT_TIMEOUT_SEC))
+READY=0
+while (( SECONDS < DEADLINE )); do
+  STATUS="$(docker inspect -f '{{.State.Status}}' "$DRILL_CID" 2>/dev/null || echo 'missing')"
+  if [[ "$STATUS" != "running" ]]; then
+    echo "ERROR: drill container exited unexpectedly (status=$STATUS)" >&2
+    exit 1
+  fi
+  if docker exec "$DRILL_CID" mysqladmin ping -h 127.0.0.1 -uroot -p"$DRILL_PASS" --silent >/dev/null 2>&1; then
+    READY=1
+    break
+  fi
+  sleep 2
+done
+if (( READY != 1 )); then
+  echo "ERROR: drill container did not become ready within ${WAIT_TIMEOUT_SEC}s" >&2
+  exit 1
+fi
 
-# 3. 核对迁移版本与关键表行数，并确认生产容器未受影响
-docker exec foodview-mysql-restore-drill sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$1" -e "SHOW TABLES; SELECT version, description, success FROM flyway_schema_history; SELECT COUNT(*) AS account_count FROM account;"' -- "$DB_NAME"
+# 4. 导入备份（pipefail 保证 gunzip 或 mysql 任一失败立即中止）
+gunzip -c "$BACKUP_FILE" \
+  | docker exec -i "$DRILL_CID" sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'
 
-# 4. 演练结束立即销毁临时容器与匿名卷
-docker rm -fv foodview-mysql-restore-drill
+# 5. 硬校验门禁：核对 Flyway 失败数为 0、目标迁移版本成功、关键表记录数达标
+FAILED_MIGRATIONS="$(docker exec "$DRILL_CID" sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" "$1" -e "SELECT COUNT(*) FROM flyway_schema_history WHERE success <> 1;"' -- "$DB_NAME")"
+APPLIED_VERSIONS="$(docker exec "$DRILL_CID" sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" "$1" -e "SELECT version FROM flyway_schema_history WHERE success = 1;"' -- "$DB_NAME")"
+ACCOUNT_COUNT="$(docker exec "$DRILL_CID" sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" "$1" -e "SELECT COUNT(*) FROM account;"' -- "$DB_NAME")"
+
+if [[ "$FAILED_MIGRATIONS" != "0" ]]; then
+  echo "ERROR: found $FAILED_MIGRATIONS failed Flyway migrations" >&2
+  exit 1
+fi
+if ! printf '%s\n' "$APPLIED_VERSIONS" | grep -Fxq "$EXPECTED_FLYWAY_VERSION"; then
+  echo "ERROR: expected Flyway version ${EXPECTED_FLYWAY_VERSION} not found with success=1" >&2
+  exit 1
+fi
+if (( ACCOUNT_COUNT < EXPECTED_MIN_ACCOUNTS )); then
+  echo "ERROR: account_count=${ACCOUNT_COUNT} is below expected minimum ${EXPECTED_MIN_ACCOUNTS}" >&2
+  exit 1
+fi
+
+echo "DRILL_RESTORE_VERIFIED: db=${DB_NAME} flyway_v=${EXPECTED_FLYWAY_VERSION} failed=0 accounts=${ACCOUNT_COUNT}"
+# trap EXIT 会自动销毁 DRILL_CID 及其匿名卷
 ```
 
-### 5.3 生产灾难恢复（仅限故障停写窗口，人工二次确认后执行）
+### 5.3 生产灾难恢复（仅限故障停写窗口，校验与人工确认双门禁）
+
+全程启用 `set -euo pipefail`；任一环节失败（备份损坏、应急快照失败、导入失败、迁移/行数校验不符或未通过人工二次确认）立即中止，**绝不触发 `backend` 重启**：
 
 ```bash
-# 1. 停止后端写入，防止恢复过程中产生脏写；先对当前生产库留存应急快照
-docker compose --env-file .env.prod -f docker-compose.prod.yml stop backend
-set -a && source .env.prod && set +a
+#!/usr/bin/env bash
+set -euo pipefail
+
+ENV_FILE="${ENV_FILE:-.env.prod}"
+COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.prod.yml}"
+BACKUP_DIR="${BACKUP_DIR:-/var/backups/foodview}"
+EXPECTED_FLYWAY_VERSION="${EXPECTED_FLYWAY_VERSION:-2}"
+EXPECTED_MIN_ACCOUNTS="${EXPECTED_MIN_ACCOUNTS:-1}"
+
+set -a
+source "$ENV_FILE"
+set +a
 DB_NAME="${DB_NAME:-foodview}"
-BACKUP_FILE="/var/backups/foodview/${DB_NAME}_YYYY-MM-DD_033000.sql.gz"
+BACKUP_FILE="${BACKUP_FILE:-$BACKUP_DIR/${DB_NAME}_YYYY-MM-DD_033000.sql.gz}"
 
-# 2. 校验备份完整性并导入生产库
+# 1. 停写前先校验目标备份文件存在且压缩完整，避免误停业务
+test -s "$BACKUP_FILE"
 gzip -t "$BACKUP_FILE"
-gunzip -c "$BACKUP_FILE" | docker exec -i foodview-mysql-prod sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'
 
-# 3. 核对迁移历史与关键表后重启后端并验证健康探针
-docker exec foodview-mysql-prod sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$1" -e "SELECT version, description, success FROM flyway_schema_history; SELECT COUNT(*) AS account_count FROM account;"' -- "$DB_NAME"
-docker compose --env-file .env.prod -f docker-compose.prod.yml start backend
+# 2. 停止后端写入，防止恢复过程中产生脏写
+docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" stop backend
+
+# 3. 强制留存并校验当前生产库的应急快照（快照不可用时中止恢复，不覆盖生产数据）
+mkdir -p "$BACKUP_DIR"
+STAMP="$(date +%F_%H%M%S)"
+EMERGENCY_TMP="$BACKUP_DIR/${DB_NAME}_pre_restore_${STAMP}.sql.gz.tmp"
+EMERGENCY_FILE="$BACKUP_DIR/${DB_NAME}_pre_restore_${STAMP}.sql.gz"
+trap 'rm -f "$EMERGENCY_TMP"' EXIT
+
+docker exec foodview-mysql-prod sh -c 'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --databases "$1"' -- "$DB_NAME" \
+  | gzip -c > "$EMERGENCY_TMP"
+gzip -t "$EMERGENCY_TMP"
+test -s "$EMERGENCY_TMP"
+mv "$EMERGENCY_TMP" "$EMERGENCY_FILE"
+
+# 4. 导入目标备份（pipefail 确保任一环节失败立即退出，不执行重启）
+gunzip -c "$BACKUP_FILE" \
+  | docker exec -i foodview-mysql-prod sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'
+
+# 5. 导入后硬校验门禁：不通过则保持 backend 停写并退出
+FAILED_MIGRATIONS="$(docker exec foodview-mysql-prod sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" "$1" -e "SELECT COUNT(*) FROM flyway_schema_history WHERE success <> 1;"' -- "$DB_NAME")"
+APPLIED_VERSIONS="$(docker exec foodview-mysql-prod sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" "$1" -e "SELECT version FROM flyway_schema_history WHERE success = 1;"' -- "$DB_NAME")"
+ACCOUNT_COUNT="$(docker exec foodview-mysql-prod sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" "$1" -e "SELECT COUNT(*) FROM account;"' -- "$DB_NAME")"
+
+if [[ "$FAILED_MIGRATIONS" != "0" ]]; then
+  echo "ERROR: restore verification failed (failed_migrations=$FAILED_MIGRATIONS); backend remains stopped" >&2
+  exit 1
+fi
+if ! printf '%s\n' "$APPLIED_VERSIONS" | grep -Fxq "$EXPECTED_FLYWAY_VERSION"; then
+  echo "ERROR: restore verification failed (missing Flyway version ${EXPECTED_FLYWAY_VERSION}); backend remains stopped" >&2
+  exit 1
+fi
+if (( ACCOUNT_COUNT < EXPECTED_MIN_ACCOUNTS )); then
+  echo "ERROR: restore verification failed (account_count=${ACCOUNT_COUNT} < ${EXPECTED_MIN_ACCOUNTS}); backend remains stopped" >&2
+  exit 1
+fi
+
+# 6. 人工二次确认后才恢复后端写入并核对健康探针
+echo "恢复校验通过：emergency_snapshot=${EMERGENCY_FILE} flyway_v=${EXPECTED_FLYWAY_VERSION} failed=0 accounts=${ACCOUNT_COUNT}"
+read -r -p "确认重启 backend 恢复写入？输入 YES 继续: " CONFIRM
+if [[ "$CONFIRM" != "YES" ]]; then
+  echo "已取消重启，backend 保持停写状态。" >&2
+  exit 1
+fi
+
+docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" start backend
 curl -fsS http://127.0.0.1/api/actuator/health
 ```
 
