@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.foodview.shop.mapper.CanteenMapper">
+    <sql id="publicDishes">
+        FROM stall s
+        JOIN stall_dish sd ON sd.stall_id = s.id AND sd.listing_status = 'LISTED'
+        JOIN dish_archive da ON da.id = sd.dish_archive_id AND da.status = 'ACTIVE'
+        WHERE s.status = 'ACTIVE'
+    </sql>
+
+    <select id="findCanteens" resultType="com.foodview.shop.vo.ShopVO$Canteen">
+        SELECT c.id, c.name, c.location, c.open_hours, c.description,
+            c.min_price_cents, c.max_price_cents, c.status, COALESCE(dishes.dish_count, 0) AS listed_dish_count
+        FROM canteen c
+        LEFT JOIN (
+            SELECT s.canteen_id, COUNT(*) AS dish_count
+            <include refid="publicDishes"/>
+            GROUP BY s.canteen_id
+        ) dishes ON dishes.canteen_id = c.id
+        <if test="id != null">WHERE c.id = #{id}</if>
+        ORDER BY c.id
+    </select>
+
+    <select id="countByCategory" resultType="com.foodview.shop.vo.ShopVO$CategoryCount">
+        SELECT da.category, COUNT(*) AS count
+        <include refid="publicDishes"/>
+        AND s.canteen_id = #{canteenId}
+        GROUP BY da.category
+        ORDER BY da.category
+    </select>
+
+    <select id="countByPriceBand" resultType="com.foodview.shop.vo.ShopVO$PriceBand">
+        SELECT (sd.price_cents DIV 500) * 500 AS min_price_cents, (sd.price_cents DIV 500) * 500 + 499 AS max_price_cents, COUNT(*) AS count
+        <include refid="publicDishes"/>
+        AND s.canteen_id = #{canteenId}
+        GROUP BY sd.price_cents DIV 500
+        ORDER BY min_price_cents
+    </select>
+
+    <select id="lockById" resultType="java.lang.Long">
+        SELECT id FROM canteen WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <update id="refreshPriceRange">
+        UPDATE canteen
+        SET min_price_cents = (
+            SELECT MIN(sd.price_cents)
+            <include refid="publicDishes"/>
+            AND s.canteen_id = #{id}
+        ), max_price_cents = (
+            SELECT MAX(sd.price_cents)
+            <include refid="publicDishes"/>
+            AND s.canteen_id = #{id}
+        )
+        WHERE id = #{id}
+    </update>
+</mapper>

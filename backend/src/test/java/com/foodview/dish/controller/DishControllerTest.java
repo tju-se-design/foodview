@@ -1,0 +1,163 @@
+package com.foodview.dish.controller;
+
+import com.foodview.account.security.SecurityConfig;
+import com.foodview.common.api.ErrorCode;
+import com.foodview.common.api.PageResult;
+import com.foodview.common.exception.BizException;
+import com.foodview.common.exception.GlobalExceptionHandler;
+import com.foodview.dish.dto.DishDTO;
+import com.foodview.dish.service.DishService;
+import com.foodview.dish.vo.DishVO;
+import com.foodview.shop.controller.ShopController;
+import com.foodview.shop.service.ShopService;
+import com.foodview.shop.vo.ShopVO;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@WebMvcTest({DishController.class, ShopController.class})
+@Import({SecurityConfig.class, GlobalExceptionHandler.class})
+@TestPropertySource(properties = "foodview.jwt.secret=dish-slice-test-key-long-enough-for-hs256")
+class DishControllerTest {
+
+    @Autowired
+    private MockMvc mvc;
+
+    @MockitoBean
+    private DishService dishes;
+
+    @MockitoBean
+    private ShopService shops;
+
+    @Test
+    void canteenOverviewAndDetailArePublic() throws Exception {
+        var canteen = new ShopVO.Canteen(3L, "学苑食堂", "校园东区", null, null, 1500, 1650, "OPEN", 2L);
+        var stall = new ShopVO.Stall(7L, 3L, "砂锅", "二楼", null, "ACTIVE");
+        when(shops.listCanteens()).thenReturn(List.of(canteen));
+        when(shops.getCanteen(3L)).thenReturn(new ShopVO.CanteenDetail(canteen, List.of(stall),
+                List.of(new ShopVO.CategoryCount("米饭", 2L)), List.of(new ShopVO.PriceBand(1500L, 1999L, 2L))));
+
+        mvc.perform(get("/canteens"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].name").value("学苑食堂"))
+                .andExpect(jsonPath("$.data[0].minPriceCents").value(1500));
+        mvc.perform(get("/canteens/3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.canteen.location").value("校园东区"))
+                .andExpect(jsonPath("$.data.stalls[0].floorLocation").value("二楼"))
+                .andExpect(jsonPath("$.data.categories[0].count").value(2))
+                .andExpect(jsonPath("$.data.priceBands[0].maxPriceCents").value(1999));
+    }
+
+    @Test
+    void anonymousSearchReturnsPageAndRejectsBlankKeyword() throws Exception {
+        var dish = new DishVO(11L, 10L, 7L, 3L, "黄焖鸡", "米饭", null,
+                "学苑食堂", "砂锅", "二楼", 1500, "AVAILABLE", "LISTED", null, null);
+        var filter = new DishDTO.SearchFilter("黄焖鸡", null, null, null, null, DishDTO.SearchSort.RELEVANCE);
+        when(dishes.search(filter, 1, 20)).thenReturn(new PageResult<>(List.of(dish), 1, 1, 20));
+
+        mvc.perform(get("/dishes/search").param("keyword", "黄焖鸡"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].stallDishId").value(11))
+                .andExpect(jsonPath("$.data.total").value(1));
+        mvc.perform(get("/dishes/search").param("keyword", " "))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+    }
+
+    @Test
+    void priceFiltersAndSortReachTheSearchService() throws Exception {
+        var filter = new DishDTO.SearchFilter("盖饭", 3L, null, 1200, 1600, DishDTO.SearchSort.PRICE_ASC);
+        when(dishes.search(filter, 1, 20)).thenReturn(new PageResult<>(List.of(), 0, 1, 20));
+
+        mvc.perform(get("/dishes/search").param("keyword", "盖饭").param("canteenId", "3")
+                        .param("minPriceCents", "1200").param("maxPriceCents", "1600").param("sort", "PRICE_ASC"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(0));
+
+        mvc.perform(get("/dishes/search").param("keyword", "盖饭").param("maxPriceCents", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+    }
+
+    @Test
+    void downlistedDishReturns404ToVisitor() throws Exception {
+        when(dishes.requireListed(11L)).thenThrow(new BizException(ErrorCode.DISH_NOT_FOUND));
+
+        mvc.perform(get("/stall-dishes/11"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(2003));
+    }
+
+    @Test
+    void limitedSupplyAcceptsTheDualClientDateFormatAndReturnsItsBusinessError() throws Exception {
+        var staff = jwt().jwt(token -> token.subject("5").jti("session"))
+                .authorities(new SimpleGrantedAuthority("ROLE_STALL_STAFF"));
+        var start = LocalDateTime.of(2026, 12, 26, 11, 0);
+        var end = start.plusHours(2);
+        String body = """
+                {"supplyStatus":"REGULAR_LIMITED","limitedStartAt":"2026-12-26 11:00:00",
+                 "limitedEndAt":"2026-12-26 13:00:00"}
+                """;
+
+        mvc.perform(post("/staff/stall-dishes/11/supply")
+                        .contentType(MediaType.APPLICATION_JSON).content(body).with(staff))
+                .andExpect(status().isOk());
+        verify(dishes).updateSupply(5L, "session", 11L, new DishDTO.Supply(DishDTO.SupplyStatus.REGULAR_LIMITED, start, end));
+
+        var reversed = new DishDTO.Supply(DishDTO.SupplyStatus.REGULAR_LIMITED, start, start.minusHours(1));
+        doThrow(new BizException(ErrorCode.INVALID_SUPPLY_TIME_RANGE))
+                .when(dishes).updateSupply(5L, "session", 11L, reversed);
+        mvc.perform(post("/staff/stall-dishes/11/supply")
+                        .contentType(MediaType.APPLICATION_JSON).content(body.replace("13:00:00", "10:00:00")).with(staff))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(2005));
+    }
+
+    @Test
+    void priceWriteSupportsPostAndPatchAndRequiresStaffRole() throws Exception {
+        String body = "{\"newPriceCents\":1650}";
+        var staff = jwt().jwt(token -> token.subject("5").jti("session"))
+                .authorities(new SimpleGrantedAuthority("ROLE_STALL_STAFF"));
+
+        mvc.perform(post("/staff/stall-dishes/11/price").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/staff/stall-dishes/11/price").contentType(MediaType.APPLICATION_JSON).content(body)
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_STUDENT"))))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/staff/stall-dishes/11/price").contentType(MediaType.APPLICATION_JSON).content(body).with(staff))
+                .andExpect(status().isOk());
+        mvc.perform(patch("/staff/stall-dishes/11/price").contentType(MediaType.APPLICATION_JSON).content(body).with(staff))
+                .andExpect(status().isOk());
+
+        mvc.perform(post("/staff/stall-dishes/11/price").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"newPriceCents\":1650.5}").with(staff))
+                .andExpect(status().isBadRequest());
+
+        doThrow(new BizException(ErrorCode.DATA_SCOPE_FORBIDDEN)).when(dishes)
+                .updatePrice(5L, "session", 11L, new DishDTO.Price(BigDecimal.valueOf(1650)));
+        mvc.perform(post("/staff/stall-dishes/11/price").contentType(MediaType.APPLICATION_JSON).content(body).with(staff))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(1006));
+    }
+}

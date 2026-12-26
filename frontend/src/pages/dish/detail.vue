@@ -1,0 +1,123 @@
+<template>
+  <view class="fv-catalog">
+    <text class="fv-catalog-title">{{ dish?.dishName ?? "菜品详情" }}</text>
+    <text v-if="loading" class="fv-muted">加载中…</text>
+    <view v-else-if="error">
+      <text class="fv-error">{{ error }}</text>
+      <button class="fv-action" @click="load">重新加载</button>
+    </view>
+    <template v-else-if="dish">
+      <view class="fv-card">
+        <view class="fv-row">
+          <text class="fv-price">{{ priceLabel(dish.priceCents) }}</text>
+          <text class="fv-label">{{ supplyLabels[dish.supplyStatus] }}</text>
+        </view>
+        <text class="fv-muted">{{ dish.canteenName }} · {{ dish.stallName }}</text>
+        <text v-if="dish.floorLocation" class="fv-muted">{{ dish.floorLocation }}</text>
+        <text class="fv-muted">品类 · {{ dish.category }}</text>
+        <text v-if="dish.limitedStartAt && dish.limitedEndAt" class="fv-muted">
+          {{ dish.limitedStartAt }} 至 {{ dish.limitedEndAt }}
+        </text>
+        <text v-if="dish.description" class="fv-muted">{{ dish.description }}</text>
+        <FvRatingSummary v-if="dish.avgScores" title="菜品档案评分" :scores="dish.avgScores" />
+        <button class="fv-action" @click="openCanteen">查看食堂</button>
+      </view>
+      <text class="fv-section-title">本档口公开评价</text>
+      <view v-for="(review, index) in reviews" :key="index" class="fv-card">
+        <text class="fv-label">{{ review.authorNickname }}{{ review.isEdited ? " · 已编辑" : "" }}</text>
+        <FvRatingSummary :scores="reviewScores(review)" />
+        <text v-if="review.content" class="fv-muted">{{ review.content }}</text>
+      </view>
+      <text v-if="reviewsLoading" class="fv-muted">正在加载评价…</text>
+      <view v-else-if="reviewsError">
+        <text class="fv-error">{{ reviewsError }}</text>
+        <button class="fv-action" @click="loadReviews(reviewsPage + 1)">重试加载评价</button>
+      </view>
+      <text v-else-if="reviewsPage && !reviews.length" class="fv-muted">本档口暂无公开评价</text>
+      <button v-else-if="reviews.length < reviewsTotal" class="fv-action" @click="loadReviews(reviewsPage + 1)">
+        加载更多评价
+      </button>
+    </template>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref } from "vue";
+import { onLoad } from "@dcloudio/uni-app";
+import { getDish, listPublicDishReviews, type Dish, type DishScores, type PublicDishReview } from "@/api/dish";
+import { ApiError } from "@/request";
+import FvRatingSummary from "./components/FvRatingSummary.vue";
+import { priceLabel, supplyLabels } from "@/utils/catalog";
+
+const dish = ref<Dish>();
+const loading = ref(true);
+const error = ref("");
+const reviews = ref<PublicDishReview[]>([]);
+const reviewsPage = ref(0);
+const reviewsTotal = ref(0);
+const reviewsLoading = ref(false);
+const reviewsError = ref("");
+let id = 0;
+
+onLoad((options) => {
+  id = Number(options?.id);
+  void load();
+});
+
+async function load() {
+  loading.value = true;
+  error.value = "";
+  try {
+    dish.value = await getDish(id);
+    reviews.value = [];
+    reviewsPage.value = 0;
+    reviewsTotal.value = 0;
+    void loadReviews(1);
+  } catch (cause) {
+    error.value = (cause as Error).message;
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function loadReviews(page: number) {
+  if (reviewsLoading.value || !dish.value) {
+    return;
+  }
+  reviewsError.value = "";
+  reviewsLoading.value = true;
+  try {
+    const result = await listPublicDishReviews(id, page);
+    reviews.value = [...reviews.value, ...result.records];
+    reviewsPage.value = result.page;
+    reviewsTotal.value = result.total;
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.code === 2003) {
+      dish.value = undefined;
+      error.value = "菜品不存在或已下架";
+    } else {
+      reviewsError.value = "暂时无法加载公开评价";
+    }
+  } finally {
+    reviewsLoading.value = false;
+  }
+}
+
+function reviewScores(review: PublicDishReview): DishScores {
+  return {
+    taste: review.tasteScore,
+    price: review.priceScore,
+    portion: review.portionScore,
+    supply: review.supplyScore,
+    hygiene: review.hygieneScore,
+  };
+}
+
+function openCanteen() {
+  if (dish.value) {
+    uni.navigateTo({ url: `/pages/visitor/canteens?id=${dish.value.canteenId}` });
+  }
+}
+</script>
+
+<style src="@/styles/catalog.css"></style>
