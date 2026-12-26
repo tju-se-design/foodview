@@ -23,7 +23,7 @@
 | **5. 架构与设计规约** | ADR、概要与详细设计（v1.1）、API 契约（55 接口） | [docs/ADR.md](docs/ADR.md) · [docs/Software-Design-Specification.md](docs/Software-Design-Specification.md) · [docs/API-Contract.md](docs/API-Contract.md) |
 | **6. 部署与复现** | UML 部署架构图与生产容器部署手册 | [部署架构图](docs/assets/sds/deployment-architecture.png) · [SDS §5 部署视图](docs/Software-Design-Specification.md#5-部署架构与运行视图) · `docs/DEPLOYMENT.md`（规划随 `v0.3` 合入） |
 | **7. 迭代、测试与质量** | 里程碑规划、51 条核心测试用例、CI 门禁 | [docs/MILESTONES.md](docs/MILESTONES.md) · [docs/TEST-PLAN.md](docs/TEST-PLAN.md) · [GitHub Actions CI](https://github.com/tju-se-design/foodview/actions/workflows/ci.yml) · `docs/TEST-REPORT.md`（随迭代产出） |
-| **8. AI 协作留痕** | AI 使用工具、参与比例与人工把关案例报告 | `docs/AI-USAGE-REPORT.md`（建设中，持续记录各模块真实人工评审纠偏案例） |
+| **8. AI 协作留痕** | AI 使用工具、参与比例与人工把关案例报告 | [AI 使用报告](docs/AI-USAGE-REPORT.md)（迭代记录稿） |
 
 ---
 
