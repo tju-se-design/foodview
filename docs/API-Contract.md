@@ -383,7 +383,7 @@ curl.exe -i -X POST http://localhost:8080/api/reviews -H "Content-Type: applicat
 
 ### 5.4 明确标注：当前已实现与未实测接口清单
 
-- **已实现骨架与 P1 账号通知域（2 + 9 = 11 个）**：`GET /api/ping`、`GET /api/actuator/health`、`/api/auth/{wechat-login,dev-login,internal-login,change-password,me}`、`/api/admin/accounts`、`/api/admin/accounts/{id}/status`（`POST`/`PATCH`）、`/api/notifications`、`/api/notifications/{id}/read`（`POST`/`PATCH`）——已完成 `MockMvc` 单测与独立 MySQL 8.4 `AccountFlywayIT` 验证；[#24 评审记录](https://github.com/tju-se-design/foodview/pull/24) 包含原版本开发者工具模拟器的内部登录、通知标读及账号启停验证。新版一次性凭据页面需重新验收，真实微信 `jscode2session`、备案 HTTPS 及真机尚待联调。
+- **已实现骨架与 P1 账号通知域（2 + 9 = 11 个）**：`GET /api/ping`、`GET /api/actuator/health`、`/api/auth/{wechat-login,dev-login,internal-login,change-password,me}`、`/api/admin/accounts`、`/api/admin/accounts/{id}/status`（`POST`/`PATCH`）、`/api/notifications`、`/api/notifications/{id}/read`（`POST`/`PATCH`）——已完成 `MockMvc` 单测与独立 MySQL 8.4 `AccountFlywayIT` 验证；[#24 评审记录](https://github.com/tju-se-design/foodview/pull/24) 包含原版本开发者工具模拟器的内部登录、通知标读及账号启停验证，新版一次性凭据页面、终端审计与标读未读重查已在本地微信开发者工具模拟器完成回归；真实微信 `jscode2session`、备案 HTTPS 及真机尚待联调。
 - **规划契约、尚未实现且未实测（46 个）**：
   - 食堂与档口域（4 个）：`/api/canteens`、`/api/canteens/{id}`、`/api/admin/stalls`、`/api/admin/stalls/{id}`。
   - 菜品与供应域（10 个）：`/api/dishes/search`、`/api/stall-dishes/{id}`、`/api/dishes/{archiveId}/compare`、`/api/admin/stalls/{stallId}/dishes`、`/api/admin/stall-dishes/{id}/listing`、`/api/staff/stall-dishes/{id}/supply`、`/api/staff/stall-dishes/{id}/price`、`/api/ops/dish-archives/duplicates`、`/api/ops/dish-archives/merge`、`/api/ops/dish-archives/duplicates/dismiss`。

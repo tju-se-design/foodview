@@ -192,4 +192,37 @@ class SecurityFilterChainTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
     }
+
+    @Test
+    void operatorOpsRoutesRequireOperatorRoleAtFilterLayer() throws Exception {
+        mockMvc.perform(post("/ops/proposals/1/audit")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(401));
+
+        String studentToken = jwtService.issueToken(101L, AccountRole.STUDENT).token();
+        mockMvc.perform(post("/ops/proposals/not-a-number/audit")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        String canteenAdminToken = jwtService.issueToken(202L, AccountRole.CANTEEN_ADMIN).token();
+        mockMvc.perform(post("/ops/reports/1/audit")
+                        .header("Authorization", "Bearer " + canteenAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        String operatorToken = jwtService.issueToken(1L, AccountRole.OPERATOR).token();
+        mockMvc.perform(post("/ops/proposals/1/audit")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404));
+    }
 }
