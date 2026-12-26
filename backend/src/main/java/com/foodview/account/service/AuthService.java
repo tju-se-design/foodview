@@ -80,10 +80,11 @@ public class AuthService {
                 accountMapper.insert(created);
                 account = created;
             } catch (DuplicateKeyException ex) {
+                // MySQL InnoDB REPEATABLE READ 下必须使用当前读（FOR UPDATE）才能看到并发事务刚提交的账号行
                 account = accountMapper.selectOne(
                         new LambdaQueryWrapper<AccountEntity>()
                                 .eq(AccountEntity::getWechatOpenid, openid)
-                                .last("LIMIT 1")
+                                .last("LIMIT 1 FOR UPDATE")
                 );
                 if (account == null) {
                     throw ex;
@@ -152,7 +153,7 @@ public class AuthService {
                     account = accountMapper.selectOne(
                             new LambdaQueryWrapper<AccountEntity>()
                                     .eq(AccountEntity::getWechatOpenid, openid)
-                                    .last("LIMIT 1")
+                                    .last("LIMIT 1 FOR UPDATE")
                     );
                     if (account == null) {
                         throw ex;
@@ -183,7 +184,7 @@ public class AuthService {
                     account = accountMapper.selectOne(
                             new LambdaQueryWrapper<AccountEntity>()
                                     .eq(AccountEntity::getUsername, key)
-                                    .last("LIMIT 1")
+                                    .last("LIMIT 1 FOR UPDATE")
                     );
                     if (account == null) {
                         throw ex;
@@ -202,7 +203,13 @@ public class AuthService {
 
     @Transactional(rollbackFor = Exception.class)
     public void changePassword(Long accountId, String jti, ChangePasswordDTO dto) {
-        AccountEntity account = dataScopeChecker.requireActiveSessionAllowPasswordChange(accountId, jti);
+        dataScopeChecker.requireActiveSessionAllowPasswordChange(accountId, jti);
+        // 行锁串行化同账号的改密与停用事务，杜绝并发覆盖
+        AccountEntity account = lockAccountById(accountId);
+        if (account == null) {
+            throw new BizException(ErrorCode.UNAUTHORIZED);
+        }
+        assertAccountActive(account);
         if (!AccountType.INTERNAL.name().equals(account.getAccountType())) {
             throw new BizException(ErrorCode.FORBIDDEN, "仅内部账号支持修改密码");
         }
@@ -232,12 +239,28 @@ public class AuthService {
         }
     }
 
+    private AccountEntity lockAccountById(Long accountId) {
+        return accountMapper.selectOne(
+                new LambdaQueryWrapper<AccountEntity>()
+                        .eq(AccountEntity::getId, accountId)
+                        .last("FOR UPDATE")
+        );
+    }
+
     private LoginVO issueAndRecordSession(AccountEntity account, String clientType) {
-        AccountRole role = AccountRole.valueOf(account.getRole());
-        JwtService.IssuedToken issued = jwtService.issueToken(account.getId(), role);
+        // 与 AdminAccountService.updateAccountStatus 共享同一 account(id) 行锁，
+        // 保证并发“登录签发会话”与“停用吊销会话”严格串行，杜绝复启后残留未吊销会话
+        AccountEntity locked = lockAccountById(account.getId());
+        if (locked == null) {
+            throw new BizException(ErrorCode.UNAUTHORIZED);
+        }
+        assertAccountActive(locked);
+
+        AccountRole role = AccountRole.valueOf(locked.getRole());
+        JwtService.IssuedToken issued = jwtService.issueToken(locked.getId(), role);
 
         UserSessionEntity session = new UserSessionEntity();
-        session.setAccountId(account.getId());
+        session.setAccountId(locked.getId());
         session.setJti(issued.jti());
         session.setClientType(clientType);
         session.setIssuedAt(issued.issuedAt());
@@ -247,7 +270,7 @@ public class AuthService {
         return new LoginVO(
                 issued.token(),
                 issued.expiredAt().format(JwtService.TIME_FORMATTER),
-                AccountVO.from(account)
+                AccountVO.from(locked)
         );
     }
 

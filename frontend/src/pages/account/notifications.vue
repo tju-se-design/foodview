@@ -44,7 +44,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { onShow } from "@dcloudio/uni-app";
 import {
   getNotifications,
@@ -62,33 +62,61 @@ const total = ref(0);
 const currentPage = ref(1);
 const records = ref<NotificationItem[]>([]);
 const readingIds = new Set<number>();
+let loadedToken = "";
+let activeLoadSeq = 0;
 
 const hasMore = computed(() => records.value.length < total.value);
+
+function resetState() {
+  activeLoadSeq += 1;
+  loading.value = false;
+  records.value = [];
+  unreadCount.value = 0;
+  total.value = 0;
+  currentPage.value = 1;
+  readingIds.clear();
+  loadedToken = "";
+}
+
+// 身份退出或切换账号时立即清空上一账号的列表、未读数、分页与标读锁，杜绝跨账号残留
+watch(
+  () => authStore.token,
+  (nextToken) => {
+    if (nextToken !== loadedToken) {
+      resetState();
+    }
+  },
+);
 
 async function loadPage(page: number, append: boolean) {
   const requestToken = authStore.token;
   if (!authStore.isLoggedIn || !requestToken) {
-    records.value = [];
-    unreadCount.value = 0;
-    total.value = 0;
-    currentPage.value = 1;
-    readingIds.clear();
+    resetState();
     return;
   }
+  if (!append && requestToken !== loadedToken) {
+    resetState();
+  }
+  const loadSeq = ++activeLoadSeq;
   loading.value = true;
   try {
     const res = await getNotifications({ page, size: PAGE_SIZE });
-    if (authStore.token !== requestToken) {
+    if (authStore.token !== requestToken || loadSeq !== activeLoadSeq) {
       return;
     }
+    loadedToken = requestToken;
     records.value = append ? [...records.value, ...res.records] : res.records;
     total.value = res.total;
     currentPage.value = res.page;
     unreadCount.value = res.unreadCount;
   } catch (err) {
-    uni.showToast({ title: (err as Error).message || "加载通知失败", icon: "none" });
+    if (authStore.token === requestToken && loadSeq === activeLoadSeq) {
+      uni.showToast({ title: (err as Error).message || "加载通知失败", icon: "none" });
+    }
   } finally {
-    loading.value = false;
+    if (loadSeq === activeLoadSeq) {
+      loading.value = false;
+    }
   }
 }
 
@@ -113,7 +141,9 @@ async function handleRead(item: NotificationItem) {
     item.isRead = true;
     unreadCount.value = Math.max(0, unreadCount.value - 1);
   } catch (err) {
-    uni.showToast({ title: (err as Error).message || "操作失败", icon: "none" });
+    if (authStore.token === requestToken) {
+      uni.showToast({ title: (err as Error).message || "操作失败", icon: "none" });
+    }
   } finally {
     readingIds.delete(item.id);
   }

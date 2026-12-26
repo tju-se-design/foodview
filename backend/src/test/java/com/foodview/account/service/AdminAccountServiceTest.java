@@ -110,7 +110,7 @@ class AdminAccountServiceTest {
 
     @Test
     void updateAccountStatusRejectsMissingStudentAndSelfDisable() {
-        when(accountMapper.selectById(999L)).thenReturn(null);
+        when(accountMapper.selectOne(any())).thenReturn(null);
         assertEquals(ErrorCode.NOT_FOUND, assertThrows(BizException.class,
                 () -> service.updateAccountStatus(1L, "jti-op", 999L, new UpdateAccountStatusDTO(AccountStatus.DISABLED))).getErrorCode());
 
@@ -120,7 +120,7 @@ class AdminAccountServiceTest {
         student.setAccountType(AccountType.STUDENT.name());
         student.setRole(AccountRole.STUDENT.name());
         student.setStatus(AccountStatus.ACTIVE.name());
-        when(accountMapper.selectById(88L)).thenReturn(student);
+        when(accountMapper.selectOne(any())).thenReturn(student);
         BizException stuEx = assertThrows(BizException.class,
                 () -> service.updateAccountStatus(1L, "jti-op", 88L, new UpdateAccountStatusDTO(AccountStatus.DISABLED)));
         assertEquals(ErrorCode.INVALID_PARAM, stuEx.getErrorCode());
@@ -133,7 +133,7 @@ class AdminAccountServiceTest {
         self.setAccountType(AccountType.INTERNAL.name());
         self.setRole(AccountRole.OPERATOR.name());
         self.setStatus(AccountStatus.ACTIVE.name());
-        when(accountMapper.selectById(1L)).thenReturn(self);
+        when(accountMapper.selectOne(any())).thenReturn(self);
         assertEquals(ErrorCode.INVALID_PARAM, assertThrows(BizException.class,
                 () -> service.updateAccountStatus(1L, "jti-op", 1L, new UpdateAccountStatusDTO(AccountStatus.DISABLED))).getErrorCode());
     }
@@ -145,7 +145,7 @@ class AdminAccountServiceTest {
         target.setAccountType(AccountType.INTERNAL.name());
         target.setRole(AccountRole.STALL_STAFF.name());
         target.setStatus(AccountStatus.ACTIVE.name());
-        when(accountMapper.selectById(60L)).thenReturn(target);
+        when(accountMapper.selectOne(any())).thenReturn(target);
 
         AccountVO disabled = service.updateAccountStatus(1L, "jti-op", 60L, new UpdateAccountStatusDTO(AccountStatus.DISABLED));
         assertEquals("DISABLED", disabled.status());

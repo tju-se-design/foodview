@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -42,7 +43,8 @@ class JwtServiceTest {
         assertNotNull(decoded.getId());
         assertEquals(issued.jti(), decoded.getId());
         assertEquals(LocalDateTime.of(2027, 1, 1, 12, 0, 0), issued.expiredAt());
-        // 数据范围与账号状态绝不写进 JWT
+        // 严格断言完整声明键集仅为 sub/role/jti/iat/exp，杜绝 openid/范围/启用态泄露
+        assertEquals(Set.of("sub", "role", "jti", "iat", "exp"), decoded.getClaims().keySet());
         assertNull(decoded.getClaim("boundCanteenId"));
         assertNull(decoded.getClaim("boundStallId"));
         assertNull(decoded.getClaim("status"));

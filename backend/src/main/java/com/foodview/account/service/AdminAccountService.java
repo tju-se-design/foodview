@@ -78,7 +78,13 @@ public class AdminAccountService {
     @Transactional(rollbackFor = Exception.class)
     public AccountVO updateAccountStatus(Long operatorId, String jti, Long targetAccountId, UpdateAccountStatusDTO dto) {
         dataScopeChecker.assertOperator(operatorId, jti);
-        AccountEntity target = accountMapper.selectById(targetAccountId);
+        // 与 AuthService.issueAndRecordSession / changePassword 共享 account(id) 行锁，
+        // 确保停用与会话签发、改密严格串行
+        AccountEntity target = accountMapper.selectOne(
+                new LambdaQueryWrapper<AccountEntity>()
+                        .eq(AccountEntity::getId, targetAccountId)
+                        .last("FOR UPDATE")
+        );
         if (target == null) {
             throw new BizException(ErrorCode.NOT_FOUND, "账号不存在");
         }

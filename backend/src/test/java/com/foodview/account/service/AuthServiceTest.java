@@ -61,7 +61,14 @@ class AuthServiceTest {
     @Test
     void wechatLoginCreatesNewStudentAccountAndRecordsSession() {
         when(weChatAuthClient.exchangeOpenid("wx_code_001")).thenReturn("openid_abc123");
-        when(accountMapper.selectOne(any())).thenReturn(null);
+        AccountEntity createdRef = new AccountEntity();
+        createdRef.setId(101L);
+        createdRef.setAccountType(AccountType.STUDENT.name());
+        createdRef.setRole(AccountRole.STUDENT.name());
+        createdRef.setNickname("食客小王");
+        createdRef.setStatus(AccountStatus.ACTIVE.name());
+
+        when(accountMapper.selectOne(any())).thenReturn(null, createdRef);
         doAnswer(inv -> {
             AccountEntity entity = inv.getArgument(0);
             entity.setId(101L);
@@ -98,9 +105,16 @@ class AuthServiceTest {
 
         // 昵称相同或空白时不触发多余更新
         authService.wechatLogin(new WeChatLoginDTO("wx_exist", "   "));
+
         // 首次登录且昵称为空、openid 短于 4 位
+        AccountEntity shortAcc = new AccountEntity();
+        shortAcc.setId(106L);
+        shortAcc.setAccountType(AccountType.STUDENT.name());
+        shortAcc.setRole(AccountRole.STUDENT.name());
+        shortAcc.setNickname("食见同学_abc");
+        shortAcc.setStatus(AccountStatus.ACTIVE.name());
         when(weChatAuthClient.exchangeOpenid("wx_short")).thenReturn("abc");
-        when(accountMapper.selectOne(any())).thenReturn(null);
+        when(accountMapper.selectOne(any())).thenReturn(null, shortAcc);
         doAnswer(inv -> {
             AccountEntity e = inv.getArgument(0);
             e.setId(106L);
@@ -122,7 +136,7 @@ class AuthServiceTest {
         existing.setStatus(AccountStatus.ACTIVE.name());
 
         when(weChatAuthClient.exchangeOpenid("wx_race")).thenReturn("openid_race");
-        when(accountMapper.selectOne(any())).thenReturn(null, existing);
+        when(accountMapper.selectOne(any())).thenReturn(null, existing, existing);
         when(accountMapper.insert(any(AccountEntity.class))).thenThrow(new DuplicateKeyException("dup openid"));
         stubIssueToken(102L, AccountRole.STUDENT, "jwt-token-102");
 
@@ -145,7 +159,7 @@ class AuthServiceTest {
     }
 
     @Test
-    void internalLoginHandlesMissingUserNullPasswordWrongPasswordDisabledAndSuccess() {
+    void internalLoginHandlesMissingUserNullPasswordWrongPasswordDisabledLockRaceAndSuccess() {
         when(accountMapper.selectOne(any())).thenReturn(null);
         assertEquals(ErrorCode.INVALID_CREDENTIALS,
                 assertThrows(BizException.class,
@@ -175,7 +189,22 @@ class AuthServiceTest {
                 assertThrows(BizException.class,
                         () -> authService.internalLogin(new InternalLoginDTO("canteen1_admin", "InitPass#2026"))).getErrorCode());
 
-        admin.setStatus(AccountStatus.ACTIVE.name());
+        // 并发停用：初次查询 ACTIVE，行锁重查已 DISABLED -> 拒绝签发会话
+        AccountEntity activeSnapshot = new AccountEntity();
+        activeSnapshot.setId(20L);
+        activeSnapshot.setAccountType(AccountType.INTERNAL.name());
+        activeSnapshot.setRole(AccountRole.CANTEEN_ADMIN.name());
+        activeSnapshot.setUsername("canteen1_admin");
+        activeSnapshot.setPasswordHash(admin.getPasswordHash());
+        activeSnapshot.setStatus(AccountStatus.ACTIVE.name());
+        when(accountMapper.selectOne(any())).thenReturn(activeSnapshot, admin);
+        assertEquals(ErrorCode.ACCOUNT_DISABLED,
+                assertThrows(BizException.class,
+                        () -> authService.internalLogin(new InternalLoginDTO("canteen1_admin", "InitPass#2026"))).getErrorCode());
+        verify(userSessionMapper, never()).insert(any(UserSessionEntity.class));
+
+        // 正常登录
+        when(accountMapper.selectOne(any())).thenReturn(activeSnapshot, activeSnapshot);
         stubIssueToken(20L, AccountRole.CANTEEN_ADMIN, "jwt-admin-20");
         LoginVO ok = authService.internalLogin(new InternalLoginDTO("canteen1_admin", "InitPass#2026"));
         assertEquals("jwt-admin-20", ok.token());
@@ -187,8 +216,13 @@ class AuthServiceTest {
                 () -> authService.devLogin(new DevLoginDTO("not_a_seed")));
         assertEquals(ErrorCode.INVALID_PARAM, unknown.getErrorCode());
 
-        // 学生演示账号首次创建
-        when(accountMapper.selectOne(any())).thenReturn(null);
+        AccountEntity devStu = new AccountEntity();
+        devStu.setId(201L);
+        devStu.setAccountType(AccountType.STUDENT.name());
+        devStu.setRole(AccountRole.STUDENT.name());
+        devStu.setStatus(AccountStatus.ACTIVE.name());
+
+        when(accountMapper.selectOne(any())).thenReturn(null, devStu);
         doAnswer(inv -> {
             AccountEntity e = inv.getArgument(0);
             e.setId(201L);
@@ -197,7 +231,13 @@ class AuthServiceTest {
         stubIssueToken(201L, AccountRole.STUDENT, "jwt-dev-student");
         assertEquals(201L, authService.devLogin(new DevLoginDTO("student_demo")).account().id());
 
-        // 内部演示账号首次创建
+        AccountEntity devOp = new AccountEntity();
+        devOp.setId(202L);
+        devOp.setAccountType(AccountType.INTERNAL.name());
+        devOp.setRole(AccountRole.OPERATOR.name());
+        devOp.setStatus(AccountStatus.ACTIVE.name());
+
+        when(accountMapper.selectOne(any())).thenReturn(null, devOp);
         doAnswer(inv -> {
             AccountEntity e = inv.getArgument(0);
             e.setId(202L);
@@ -207,22 +247,12 @@ class AuthServiceTest {
         assertEquals("OPERATOR", authService.devLogin(new DevLoginDTO("operator_demo")).account().role());
 
         // 学生演示账号并发重入兜底
-        AccountEntity existingStudent = new AccountEntity();
-        existingStudent.setId(201L);
-        existingStudent.setAccountType(AccountType.STUDENT.name());
-        existingStudent.setRole(AccountRole.STUDENT.name());
-        existingStudent.setStatus(AccountStatus.ACTIVE.name());
-        when(accountMapper.selectOne(any())).thenReturn(null, existingStudent);
+        when(accountMapper.selectOne(any())).thenReturn(null, devStu, devStu);
         when(accountMapper.insert(any(AccountEntity.class))).thenThrow(new DuplicateKeyException("dup"));
         assertEquals(201L, authService.devLogin(new DevLoginDTO("student_demo")).account().id());
 
         // 内部演示账号并发重入兜底
-        AccountEntity existingOp = new AccountEntity();
-        existingOp.setId(202L);
-        existingOp.setAccountType(AccountType.INTERNAL.name());
-        existingOp.setRole(AccountRole.OPERATOR.name());
-        existingOp.setStatus(AccountStatus.ACTIVE.name());
-        when(accountMapper.selectOne(any())).thenReturn(null, existingOp);
+        when(accountMapper.selectOne(any())).thenReturn(null, devOp, devOp);
         assertEquals(202L, authService.devLogin(new DevLoginDTO("operator_demo")).account().id());
     }
 
@@ -235,12 +265,19 @@ class AuthServiceTest {
         student.setNickname("学生");
         student.setStatus(AccountStatus.ACTIVE.name());
         when(dataScopeChecker.requireActiveSessionAllowPasswordChange(29L, "jti-29")).thenReturn(student);
+        when(accountMapper.selectOne(any())).thenReturn(student);
 
         AccountVO me = authService.getCurrentAccount(29L, "jti-29");
         assertEquals("学生", me.nickname());
 
         // 学生账号不支持改密
         assertEquals(ErrorCode.FORBIDDEN,
+                assertThrows(BizException.class,
+                        () -> authService.changePassword(29L, "jti-29", new ChangePasswordDTO("Old#1234", "New#5678"))).getErrorCode());
+
+        // 行锁未找到账号 -> UNAUTHORIZED
+        when(accountMapper.selectOne(any())).thenReturn(null);
+        assertEquals(ErrorCode.UNAUTHORIZED,
                 assertThrows(BizException.class,
                         () -> authService.changePassword(29L, "jti-29", new ChangePasswordDTO("Old#1234", "New#5678"))).getErrorCode());
 
@@ -252,6 +289,7 @@ class AuthServiceTest {
         staff.setMustChangePassword(true);
         staff.setStatus(AccountStatus.ACTIVE.name());
         when(dataScopeChecker.requireActiveSessionAllowPasswordChange(30L, "jti-30")).thenReturn(staff);
+        when(accountMapper.selectOne(any())).thenReturn(staff);
 
         // 原密码错误 -> 401/1002
         assertEquals(ErrorCode.INVALID_CREDENTIALS,
