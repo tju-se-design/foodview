@@ -15,6 +15,8 @@ import com.foodview.common.exception.GlobalExceptionHandler;
 import com.foodview.common.web.PingController;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -30,6 +32,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @WebMvcTest(controllers = {PingController.class, AuthController.class, AdminAccountController.class, NotificationController.class})
 @Import({SecurityConfig.class, JwtService.class, GlobalExceptionHandler.class})
 @TestPropertySource(properties = {
@@ -168,7 +171,27 @@ class SecurityFilterChainTest {
     }
 
     @Test
+    void rejectsOversizedPasswordsBeforeTheService() throws Exception {
+        String token = jwtService.issueToken(1L, AccountRole.OPERATOR).token();
+        String body = "{\"oldPassword\":\"placeholder\",\"newPassword\":\"%s\"}";
+        for (String invalid : new String[]{"餐".repeat(24) + "a", "餐".repeat(25), "a".repeat(65), "a".repeat(7)}) {
+            mockMvc.perform(post("/auth/change-password").header("Authorization", "Bearer " + token)
+                            .contentType("application/json").content(body.formatted(invalid)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(400));
+        }
+        org.mockito.Mockito.verifyNoInteractions(authService);
+        mockMvc.perform(post("/auth/change-password").header("Authorization", "Bearer " + token)
+                        .contentType("application/json").content(body.formatted("餐".repeat(24))))
+                .andExpect(status().isOk());
+        org.mockito.Mockito.verify(authService).changePassword(eq(1L), any(), any());
+    }
+
+    @Test
     void unexposedActuatorEndpointReturns404InsteadOf401() throws Exception {
+        for (String path : new String[]{"/actuator", "/actuator/", "/actuator/beans"}) {
+            mockMvc.perform(get(path)).andExpect(status().isNotFound());
+        }
         mockMvc.perform(get("/actuator/env"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404));
