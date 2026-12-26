@@ -95,9 +95,9 @@ public class NotificationService {
     }
 
     private static String clamp(String text, int maxLength) {
-        if (text.length() <= maxLength) {
+        if (text.codePointCount(0, text.length()) <= maxLength) {
             return text;
         }
-        return text.substring(0, maxLength - 3) + "...";
+        return text.substring(0, text.offsetByCodePoints(0, maxLength - 3)) + "...";
     }
 }

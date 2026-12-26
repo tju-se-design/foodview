@@ -218,7 +218,9 @@ com.foodview.<domain>
    - 学生端（微信小程序）：调用 `uni.login()` 获取临时 `code` -> 后端 `POST /api/auth/wechat-login` 调用微信 `jscode2session` 换取 `openid` -> 创建或查询 `account` -> `NimbusJwtEncoder` 签发 7 天无状态 JWT。
    - H5 演示/开发测试登录：严格遵循 `UC-601` 备选流 2c 与 `docs/PLAN.md` 约束——前端仅在 `#ifdef H5` 且开发构建模式下暴露，**生产构建期彻底剔除，不得留作运行时配置开关**；后端仅在开发构建/本地 `dev` profile 下注册对应测试端点，生产打包严禁包含该入口。
    - 内部账号（档口员工、食堂管理员、校方管理员、平台运营）：由平台运营发起创建。系统生成随机初始密码，创建成功时仅向该运营展示一次，密码经 `BCryptPasswordEncoder` 加盐哈希；`must_change_password = true` 时仅放行 `GET /api/auth/me` 与 `POST /api/auth/change-password`，其余受保护业务接口返回 `403/1004`（会话吊销 `401` 优先于首登改密拦截），改密成功后置 `false` 放行。
-   - 内部登录通过 `clientType` 记录 H5 或微信小程序来源，仅供审计。运营创建有范围的账号时，`AdminAccountService` 在事务内调用 `ShopScopeService` 校验食堂存在、档口启用且归属相符。V3 缺表时返回 501，不写入账号。当前的测试数据只覆盖约定列，完整 V3 需联调。
+   - 内部登录通过 `clientType` 记录 H5 或微信小程序来源，仅供审计。运营创建有范围的账号时，`AdminAccountService` 在事务内调用 `ShopScopeService` 校验食堂存在、档口启用且归属相符。V3 缺表时返回 501，不写入账号。无 V3 时测试仅模拟约定列。验收时另在真实 V3 空库准备合成数据，核对正常绑定、错误归属及停用档口。
+   - 改密和部署引导统一校验 8～64 个 UTF-16 代码单元、UTF-8 编码最多 72 字节。改密请求返回时须核对提交时的会话，切换身份后清除两项密码输入，旧响应不更新新账号的页面。
+   - 通知标题和内容按 Unicode 码点计数，上限分别为 120 和 500。仅超限时截断并保留三个点的位置，避免拆开补充平面字符。
    - **JWT 载荷极简原则**：仅携带 `sub`（`accountId`）、`role`、`jti`、`iat` 与 `exp` 五项声明，**严禁将 `openid`、`bound_canteen_id`、`bound_stall_id` 或账号启用状态写入 Token**。
 2. **双层授权防越权**：
    - 第一层（角色粗粒度）：Controller 方法标注 `@PreAuthorize("hasAnyRole(...)")`；公开只读接口（访客可看内容）在 `SecurityFilterChain` 显式 `permitAll()`，其余写操作默认 `authenticated()`。
