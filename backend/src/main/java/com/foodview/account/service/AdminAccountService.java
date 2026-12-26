@@ -14,18 +14,24 @@ import com.foodview.account.mapper.UserSessionMapper;
 import com.foodview.account.security.DataScopeChecker;
 import com.foodview.account.security.JwtService;
 import com.foodview.account.vo.AccountVO;
+import com.foodview.account.vo.CreatedAccountVO;
 import com.foodview.common.api.ErrorCode;
 import com.foodview.common.exception.BizException;
+import com.foodview.shop.service.ShopScopeService;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.Base64;
 
 @Service
 public class AdminAccountService {
 
+    private static final SecureRandom RANDOM = new SecureRandom();
+    private final ShopScopeService shopScopeService;
     private final AccountMapper accountMapper;
     private final UserSessionMapper userSessionMapper;
     private final PasswordEncoder passwordEncoder;
@@ -35,8 +41,10 @@ public class AdminAccountService {
             AccountMapper accountMapper,
             UserSessionMapper userSessionMapper,
             PasswordEncoder passwordEncoder,
-            DataScopeChecker dataScopeChecker
+            DataScopeChecker dataScopeChecker,
+            ShopScopeService shopScopeService
     ) {
+        this.shopScopeService = shopScopeService;
         this.accountMapper = accountMapper;
         this.userSessionMapper = userSessionMapper;
         this.passwordEncoder = passwordEncoder;
@@ -44,10 +52,13 @@ public class AdminAccountService {
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public AccountVO createInternalAccount(Long operatorId, String jti, CreateInternalAccountDTO dto) {
+    public CreatedAccountVO createInternalAccount(Long operatorId, String jti, CreateInternalAccountDTO dto) {
         dataScopeChecker.assertOperator(operatorId, jti);
         validateRoleAndScope(dto.role(), dto.boundCanteenId(), dto.boundStallId());
 
+        if (dto.boundCanteenId() != null) {
+            shopScopeService.requireBinding(dto.boundCanteenId(), dto.boundStallId());
+        }
         String normalizedUsername = dto.username().trim();
         Long existing = accountMapper.selectCount(
                 new LambdaQueryWrapper<AccountEntity>().eq(AccountEntity::getUsername, normalizedUsername)
@@ -60,7 +71,10 @@ public class AdminAccountService {
         entity.setAccountType(AccountType.INTERNAL.name());
         entity.setRole(dto.role().name());
         entity.setUsername(normalizedUsername);
-        entity.setPasswordHash(passwordEncoder.encode(dto.initPassword()));
+        byte[] random = new byte[16];
+        RANDOM.nextBytes(random);
+        String initialPassword = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+        entity.setPasswordHash(passwordEncoder.encode(initialPassword));
         entity.setMustChangePassword(true);
         entity.setNickname(dto.nickname().trim());
         entity.setBoundCanteenId(dto.boundCanteenId());
@@ -72,7 +86,7 @@ public class AdminAccountService {
         } catch (DuplicateKeyException ex) {
             throw new BizException(ErrorCode.USERNAME_ALREADY_EXISTS);
         }
-        return AccountVO.from(entity);
+        return new CreatedAccountVO(AccountVO.from(entity), initialPassword);
     }
 
     @Transactional(rollbackFor = Exception.class)

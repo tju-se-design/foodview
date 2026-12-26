@@ -8,12 +8,15 @@ import com.foodview.account.service.AdminAccountService;
 import com.foodview.account.service.AuthService;
 import com.foodview.account.service.NotificationService;
 import com.foodview.account.vo.AccountVO;
+import com.foodview.account.vo.CreatedAccountVO;
 import com.foodview.common.api.ErrorCode;
 import com.foodview.common.exception.BizException;
 import com.foodview.common.exception.GlobalExceptionHandler;
 import com.foodview.common.web.PingController;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -29,6 +32,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @WebMvcTest(controllers = {PingController.class, AuthController.class, AdminAccountController.class, NotificationController.class})
 @Import({SecurityConfig.class, JwtService.class, GlobalExceptionHandler.class})
 @TestPropertySource(properties = {
@@ -104,22 +108,23 @@ class SecurityFilterChainTest {
         mockMvc.perform(post("/admin/accounts")
                         .header("Authorization", "Bearer " + studentToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"stall_u1\",\"initPassword\":\"Pass#1234\",\"role\":\"STALL_STAFF\",\"nickname\":\"窗口1\",\"boundCanteenId\":1,\"boundStallId\":1}"))
+                        .content("{\"username\":\"stall_u1\",\"role\":\"STALL_STAFF\",\"nickname\":\"窗口1\",\"boundCanteenId\":1,\"boundStallId\":1}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(403));
 
         // 运营角色携带有效 JWT 调用创建账号接口 -> 放行通过
         String operatorToken = jwtService.issueToken(1L, AccountRole.OPERATOR).token();
         when(adminAccountService.createInternalAccount(eq(1L), any(), any())).thenReturn(
-                new AccountVO(55L, "INTERNAL", "STALL_STAFF", "stall_u1", "窗口1", true, 1L, 1L, "ACTIVE")
+                new CreatedAccountVO(new AccountVO(55L, "INTERNAL", "STALL_STAFF", "stall_u1", "窗口1", true, 1L, 1L, "ACTIVE"), "temporary")
         );
         mockMvc.perform(post("/admin/accounts")
                         .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"stall_u1\",\"initPassword\":\"Pass#1234\",\"role\":\"STALL_STAFF\",\"nickname\":\"窗口1\",\"boundCanteenId\":1,\"boundStallId\":1}"))
+                        .content("{\"username\":\"stall_u1\",\"role\":\"STALL_STAFF\",\"nickname\":\"窗口1\",\"boundCanteenId\":1,\"boundStallId\":1}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.id").value(55));
+                .andExpect(jsonPath("$.data.id").value(55))
+                .andExpect(jsonPath("$.data.initialPassword").value("temporary"));
 
         // 账号启停同时支持 POST（微信小程序主调）与 PATCH（兼容保留），且非运营角色均在过滤层返 403
         when(adminAccountService.updateAccountStatus(eq(1L), any(), eq(55L), any())).thenReturn(
@@ -166,7 +171,27 @@ class SecurityFilterChainTest {
     }
 
     @Test
+    void rejectsOversizedPasswordsBeforeTheService() throws Exception {
+        String token = jwtService.issueToken(1L, AccountRole.OPERATOR).token();
+        String body = "{\"oldPassword\":\"placeholder\",\"newPassword\":\"%s\"}";
+        for (String invalid : new String[]{"餐".repeat(24) + "a", "餐".repeat(25), "a".repeat(65), "a".repeat(7)}) {
+            mockMvc.perform(post("/auth/change-password").header("Authorization", "Bearer " + token)
+                            .contentType("application/json").content(body.formatted(invalid)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(400));
+        }
+        org.mockito.Mockito.verifyNoInteractions(authService);
+        mockMvc.perform(post("/auth/change-password").header("Authorization", "Bearer " + token)
+                        .contentType("application/json").content(body.formatted("餐".repeat(24))))
+                .andExpect(status().isOk());
+        org.mockito.Mockito.verify(authService).changePassword(eq(1L), any(), any());
+    }
+
+    @Test
     void unexposedActuatorEndpointReturns404InsteadOf401() throws Exception {
+        for (String path : new String[]{"/actuator", "/actuator/", "/actuator/beans"}) {
+            mockMvc.perform(get(path)).andExpect(status().isNotFound());
+        }
         mockMvc.perform(get("/actuator/env"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value(404));
@@ -189,5 +214,38 @@ class SecurityFilterChainTest {
                         .header("Authorization", "Bearer " + studentToken))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
+    }
+
+    @Test
+    void operatorOpsRoutesRequireOperatorRoleAtFilterLayer() throws Exception {
+        mockMvc.perform(post("/ops/proposals/1/audit")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(401));
+
+        String studentToken = jwtService.issueToken(101L, AccountRole.STUDENT).token();
+        mockMvc.perform(post("/ops/proposals/not-a-number/audit")
+                        .header("Authorization", "Bearer " + studentToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        String canteenAdminToken = jwtService.issueToken(202L, AccountRole.CANTEEN_ADMIN).token();
+        mockMvc.perform(post("/ops/reports/1/audit")
+                        .header("Authorization", "Bearer " + canteenAdminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value(403));
+
+        String operatorToken = jwtService.issueToken(1L, AccountRole.OPERATOR).token();
+        mockMvc.perform(post("/ops/proposals/1/audit")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404));
     }
 }

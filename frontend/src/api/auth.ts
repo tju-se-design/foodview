@@ -33,9 +33,13 @@ export function wechatLogin(code: string, nickname?: string) {
 }
 
 export function internalLogin(username: string, password: string) {
+  let clientType = "H5";
+  // #ifdef MP-WEIXIN
+  clientType = "MP_WEIXIN";
+  // #endif
   return request<LoginResult>("/auth/internal-login", {
     method: "POST",
-    data: { username, password },
+    data: { username, password, clientType },
   });
 }
 
