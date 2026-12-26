@@ -20,7 +20,7 @@ fail() { echo "ERROR: $*" >&2; exit 1; }
 compose() {
   docker compose --env-file "${ENV_FILE:-.env.prod}" -f "${COMPOSE_FILE:-docker-compose.prod.yml}" "$@"
 }
-[[ $timeout =~ ^[1-9][0-9]*$ && $minimum =~ ^[1-9][0-9]*$ && $version =~ ^[1-9][0-9]*$ ]] ||
+[[ $timeout =~ ^[1-9][0-9]*$ && $minimum =~ ^[1-9][0-9]*$ && $version =~ ^[1-9][0-9]*(\.[0-9]+)*$ ]] ||
   fail "Invalid timeout, account minimum or migration version"
 case "$mode" in
   drill) db=${DB_NAME:?Set DB_NAME explicitly for an isolated drill} ;;
