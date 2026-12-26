@@ -169,14 +169,14 @@ Every item below is postponed on purpose. Update this table before writing the c
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Business tables (`shop`, `dish`, `review`, ...) | Not created | Write `V1__init.sql` once the model settles |
-| Authentication | Chosen, not built | Spring Security with JWT; every endpoint stays open until the filter chain lands. See [docs/PLAN.md](docs/PLAN.md) |
+| Business tables (`account`, `dish`, `review`, ...) | Decided, rolling out by domain | Following [docs/Software-Design-Specification.md](docs/Software-Design-Specification.md) §4.2 and [docs/PLAN.md](docs/PLAN.md), create tables and indexes incrementally via Flyway `V2__account.sql` ~ `V6__analytics.sql` per domain owner (never edit committed migrations; replay from an empty database on every schema change) |
+| Authentication | Chosen, P1 implementing | Spring Security + OAuth2 Resource Server (stateless HS256 JWT, 7-day expiry, minimal claims `sub/role/jti/iat/exp`) paired with real-time DB checks in `DataScopeChecker` and `user_session` revocation audit; see [docs/PLAN.md](docs/PLAN.md) |
 | Redis | Not wired | No dependency yet |
 | Object storage for uploads | Undecided | Not even local disk storage until uploading is a real requirement |
 | API docs and frontend type generation | Not wired | springdoc plus `openapi-typescript` is the candidate |
 | UI component library, UnoCSS, `sass` | Not added | Plain CSS only |
 | Frontend test framework | Not added | `pnpm type-check`, `pnpm build:h5` and manual checks |
-| Containerised deployment | Postponed | Applications stay out of containers while developing; add `backend/Dockerfile` and `docker-compose.prod.yml` (nginx serving `frontend/dist`) once there is a server |
+| Containerised deployment | Postponed to `v0.3` | Applications stay out of containers while developing; `v0.3` delivers `backend/Dockerfile`, `frontend/Dockerfile`, `docker-compose.prod.yml` and `docs/DEPLOYMENT.md` |
 
 ## 9. Human-AI collaboration boundary
 
