@@ -303,7 +303,7 @@
 | `DELETE` | `/api/dishes/{archiveId}/want-vote` | 学生撤销本人的想尝票 | `STUDENT` | Path: `archiveId` | `401`, `404` |
 | `POST` | `/api/proposals` | 学生提交新品建议（进入 `PENDING` 待运营审核） | `STUDENT` | `{ "proposedName": "番茄肥牛米线", "expectedStallId": 5, "description": "..." }` | `400`, `401` |
 | `GET` | `/api/proposals` | 分页查看已审核通过的新品建议列表及票数 | `VISITOR`（全部） | Query: `page`, `size`, `sortBy` | — |
-| `POST` | `/api/ops/proposals/{id}/audit` | 平台运营审核新品建议（通过则公开可投票，拒绝须填理由） | `OPERATOR` | `{ "decision": "APPROVED", "rejectReason": null }` | `403`, `404`, `409` |
+| `POST` | `/api/ops/proposals/{id}/audit` | 平台运营审核待审新品建议，审核结果通过站内通知发给提交人 | `OPERATOR` | `{ "decision": "APPROVED", "rejectReason": null }` | `400`, `401`, `403`, `404`, `409`, `501` |
 | `PUT` | `/api/proposals/{id}/vote` | 学生给已通过的新品建议投票（与 `want_vote` 独立） | `STUDENT` | Path: `id` | `401`, `4002`, `409` |
 | `DELETE` | `/api/proposals/{id}/vote` | 学生撤销新品建议票 | `STUDENT` | Path: `id` | `401`, `404` |
 | `POST` | `/api/trials` | 食堂管理员为本食堂档口发起试供（起止 1~14 天，调 P2 置 `TRIAL_LIMITED`） | `CANTEEN_ADMIN` | `{ "stallDishId": 205, "startAt": "2026-04-25 10:30:00", "endAt": "2026-05-05 20:00:00", "description": "春季新品试供" }` | `403`, `1006`, `4003`, `4004` |
@@ -311,6 +311,11 @@
 | `POST` | `/api/trials/{id}/end` | 食堂管理员提前结束试供（调 P2 下架本档口菜品并生成历史排名） | `CANTEEN_ADMIN` | `{ "reason": "食材备货提前售罄" }` | `403`, `1006`, `4006` |
 | `POST` | `/api/trials/{id}/promote` | 食堂管理员确认试供菜品转正（调 P2 恢复本档口常规在售；不转正时保持 `ENDED` 与下架状态，见 `UC-307` 备选流 2a；已明确选择“不转正”后能否再转正为 SRS 待决项） | `CANTEEN_ADMIN` | `{ "regularPriceCents": 1800 }` | `403`, `1006`, `4006` |
 | `GET` | `/api/co-creation/rankings` | 查看共创排名（按 `FR-324`：`tab=TRIAL_ENDED` 仅返回已结束试供的菜品排名，按档案想尝票优先、同票按试供五维均分；`tab=REGULAR_WANT` 单列常规在档菜品想尝票，二者不混排） | `VISITOR`（全部） | Query: `tab`（`TRIAL_ENDED`/`REGULAR_WANT`）, `canteenId`, `page`, `size` | `400` |
+
+**新品建议审核（UC-303）**
+
+- 仅允许审核 `PENDING` 建议。通过时传 `APPROVED`，清空驳回理由，建议可公开展示和投票。驳回时传 `REJECTED`，`rejectReason` 去掉首尾空白后须为 1～500 个字符，否则返回 `400`。
+- 审核成功返回 `200`，响应体为 `{"code":0,"message":"ok","data":null}`。建议不存在返回 `404`，重复审核返回 `409`，不会重复通知。V5 尚未建表时返回 `501`。
 
 ### 3.6 食堂与校方聚合数据（P5：`analytics/`，对应 `FR-431 ~ FR-433`）
 
