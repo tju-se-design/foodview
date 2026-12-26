@@ -11,6 +11,7 @@ import com.foodview.common.api.ErrorCode;
 import com.foodview.common.exception.BizException;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDateTime;
 import java.util.Objects;
 
 /**
@@ -28,20 +29,13 @@ public class DataScopeChecker {
         this.userSessionMapper = userSessionMapper;
     }
 
-    public AccountEntity requireActiveAccount(Long accountId) {
-        return requireActiveAccount(accountId, false);
-    }
-
-    public AccountEntity requireActiveAccount(Long accountId, boolean allowMustChangePassword) {
+    private AccountEntity requireEnabledAccount(Long accountId) {
         AccountEntity account = accountMapper.selectById(accountId);
         if (account == null) {
             throw new BizException(ErrorCode.UNAUTHORIZED);
         }
         if (!AccountStatus.ACTIVE.name().equals(account.getStatus())) {
             throw new BizException(ErrorCode.ACCOUNT_DISABLED);
-        }
-        if (!allowMustChangePassword && Boolean.TRUE.equals(account.getMustChangePassword())) {
-            throw new BizException(ErrorCode.MUST_CHANGE_PASSWORD);
         }
         return account;
     }
@@ -60,14 +54,15 @@ public class DataScopeChecker {
     private AccountEntity requireActiveSession(Long accountId, String jti, boolean allowMustChangePassword) {
         // 先校验账号存在与启用状态，再校验会话未吊销（401），最后校验首登强制改密（403/1004），
         // 避免已吊销会话被 403/1004 掩盖
-        AccountEntity account = requireActiveAccount(accountId, true);
+        AccountEntity account = requireEnabledAccount(accountId);
         UserSessionEntity session = userSessionMapper.selectOne(
                 new LambdaQueryWrapper<UserSessionEntity>()
                         .eq(UserSessionEntity::getAccountId, accountId)
                         .eq(UserSessionEntity::getJti, jti)
                         .last("LIMIT 1")
         );
-        if (session == null || session.getRevokedAt() != null) {
+        if (session == null || session.getRevokedAt() != null || session.getExpiredAt() == null
+                || !session.getExpiredAt().isAfter(LocalDateTime.now(JwtService.APP_ZONE))) {
             throw new BizException(ErrorCode.UNAUTHORIZED, "登录会话已失效，请重新登录");
         }
         if (!allowMustChangePassword && Boolean.TRUE.equals(account.getMustChangePassword())) {
@@ -84,21 +79,11 @@ public class DataScopeChecker {
         return checkStallScope(account, targetStallId, targetCanteenId);
     }
 
-    public AccountEntity assertStallAccess(Long accountId, Long targetStallId, Long targetCanteenId) {
-        AccountEntity account = requireActiveAccount(accountId);
-        return checkStallScope(account, targetStallId, targetCanteenId);
-    }
-
     /**
      * 组合校验（推荐各业务域优先调用）：同时核验会话未吊销与食堂写权限。
      */
     public AccountEntity assertCanteenAccess(Long accountId, String jti, Long targetCanteenId) {
         AccountEntity account = requireActiveSession(accountId, jti);
-        return checkCanteenScope(account, targetCanteenId);
-    }
-
-    public AccountEntity assertCanteenAccess(Long accountId, Long targetCanteenId) {
-        AccountEntity account = requireActiveAccount(accountId);
         return checkCanteenScope(account, targetCanteenId);
     }
 
@@ -110,11 +95,6 @@ public class DataScopeChecker {
         return checkCanteenReadScope(account, targetCanteenId);
     }
 
-    public AccountEntity assertCanteenReadAccess(Long accountId, Long targetCanteenId) {
-        AccountEntity account = requireActiveAccount(accountId);
-        return checkCanteenReadScope(account, targetCanteenId);
-    }
-
     public AccountEntity assertSchoolAdmin(Long accountId, String jti) {
         AccountEntity account = requireActiveSession(accountId, jti);
         if (!AccountRole.SCHOOL_ADMIN.name().equals(account.getRole())) {
@@ -123,24 +103,8 @@ public class DataScopeChecker {
         return account;
     }
 
-    public AccountEntity assertSchoolAdmin(Long accountId) {
-        AccountEntity account = requireActiveAccount(accountId);
-        if (!AccountRole.SCHOOL_ADMIN.name().equals(account.getRole())) {
-            throw new BizException(ErrorCode.FORBIDDEN);
-        }
-        return account;
-    }
-
     public AccountEntity assertOperator(Long accountId, String jti) {
         AccountEntity account = requireActiveSession(accountId, jti);
-        if (!AccountRole.OPERATOR.name().equals(account.getRole())) {
-            throw new BizException(ErrorCode.FORBIDDEN);
-        }
-        return account;
-    }
-
-    public AccountEntity assertOperator(Long accountId) {
-        AccountEntity account = requireActiveAccount(accountId);
         if (!AccountRole.OPERATOR.name().equals(account.getRole())) {
             throw new BizException(ErrorCode.FORBIDDEN);
         }

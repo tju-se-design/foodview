@@ -60,6 +60,7 @@
 
 <script setup lang="ts">
 import { ref } from "vue";
+import { onUnload } from "@dcloudio/uni-app";
 import { internalLogin, wechatLogin } from "@/api/auth";
 import { useAuthStore } from "@/stores/auth";
 
@@ -84,7 +85,18 @@ const devAccounts = import.meta.env.DEV
   : [];
 // #endif
 
+// 同一页只接受最后一次登录意图。离开页面也要撤销尚未返回的请求。
+let attempt = 0;
+function cancelLogin() {
+  attempt += 1;
+  wechatLoading.value = false;
+  internalLoading.value = false;
+  devLoading.value = false;
+}
+onUnload(cancelLogin);
+
 function finishLogin() {
+  cancelLogin();
   uni.showToast({ title: "登录成功", icon: "success" });
   uni.navigateBack({
     fail: () => {
@@ -95,11 +107,14 @@ function finishLogin() {
 
 // #ifdef MP-WEIXIN
 function handleWechatLogin() {
+  cancelLogin();
+  const current = attempt;
   errorText.value = "";
   wechatLoading.value = true;
   uni.login({
     provider: "weixin",
     success: async (res) => {
+      if (current !== attempt) return;
       if (!res.code) {
         authStore.clearSession(false);
         errorText.value = "未获取到微信授权，已保持访客只读身份";
@@ -108,16 +123,19 @@ function handleWechatLogin() {
       }
       try {
         const result = await wechatLogin(res.code);
+        if (current !== attempt) return;
         authStore.setSession(result);
         finishLogin();
       } catch (err) {
+        if (current !== attempt) return;
         authStore.clearSession(false);
         errorText.value = `${(err as Error).message || "登录暂不可用"}，已保持访客身份`;
       } finally {
-        wechatLoading.value = false;
+        if (current === attempt) wechatLoading.value = false;
       }
     },
     fail: () => {
+      if (current !== attempt) return;
       authStore.clearSession(false);
       errorText.value = "已取消微信授权，可继续以访客身份浏览";
       wechatLoading.value = false;
@@ -127,6 +145,8 @@ function handleWechatLogin() {
 // #endif
 
 async function handleInternalLogin() {
+  cancelLogin();
+  const current = attempt;
   errorText.value = "";
   if (!username.value.trim() || !password.value) {
     errorText.value = "请填写用户名和密码";
@@ -135,17 +155,21 @@ async function handleInternalLogin() {
   internalLoading.value = true;
   try {
     const result = await internalLogin(username.value.trim(), password.value);
+    if (current !== attempt) return;
     authStore.setSession(result);
     finishLogin();
   } catch (err) {
+    if (current !== attempt) return;
     errorText.value = (err as Error).message || "账号或密码错误";
   } finally {
-    internalLoading.value = false;
+    if (current === attempt) internalLoading.value = false;
   }
 }
 
 // #ifdef H5
 async function handleDevLogin(mockKey: string) {
+  cancelLogin();
+  const current = attempt;
   if (!import.meta.env.DEV) {
     return;
   }
@@ -153,18 +177,22 @@ async function handleDevLogin(mockKey: string) {
   devLoading.value = true;
   try {
     const { devLogin } = await import("@/api/auth");
+    if (current !== attempt) return;
     const result = await devLogin(mockKey);
+    if (current !== attempt) return;
     authStore.setSession(result);
     finishLogin();
   } catch (err) {
+    if (current !== attempt) return;
     errorText.value = (err as Error).message || "开发测试登录失败";
   } finally {
-    devLoading.value = false;
+    if (current === attempt) devLoading.value = false;
   }
 }
 // #endif
 
 function continueAsVisitor() {
+  cancelLogin();
   authStore.clearSession(false);
   uni.reLaunch({ url: "/pages/index/index" });
 }

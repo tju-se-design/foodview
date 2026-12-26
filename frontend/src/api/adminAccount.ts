@@ -3,7 +3,6 @@ import type { AccountInfo, AccountRole } from "@/api/auth";
 
 export interface CreateInternalAccountPayload {
   username: string;
-  initPassword: string;
   role: Exclude<AccountRole, "STUDENT">;
   nickname: string;
   boundCanteenId?: number | null;
@@ -11,7 +10,7 @@ export interface CreateInternalAccountPayload {
 }
 
 export function createInternalAccount(payload: CreateInternalAccountPayload) {
-  return request<AccountInfo>("/admin/accounts", {
+  return request<AccountInfo & { initialPassword: string }>("/admin/accounts", {
     method: "POST",
     data: payload,
   });

@@ -10,7 +10,6 @@
 
       <view v-else class="form">
         <input v-model="form.username" class="input" placeholder="用户名（3~64位）" />
-        <input v-model="form.initPassword" class="input" password placeholder="初始密码（8~64位）" />
         <input v-model="form.nickname" class="input" placeholder="显示昵称" />
 
         <picker :range="roleLabels" :value="roleIndex" @change="onRoleChange">
@@ -61,6 +60,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref } from "vue";
+import { onShow, onHide, onUnload } from "@dcloudio/uni-app";
 import { createInternalAccount, updateAccountStatus } from "@/api/adminAccount";
 import type { AccountInfo, AccountRole } from "@/api/auth";
 import { useAuthStore } from "@/stores/auth";
@@ -68,6 +68,10 @@ import { useAuthStore } from "@/stores/auth";
 type InternalRole = Exclude<AccountRole, "STUDENT">;
 
 const authStore = useAuthStore();
+let pageVisible = true;
+onShow(() => { pageVisible = true; });
+onHide(() => { pageVisible = false; });
+onUnload(() => { pageVisible = false; });
 const roleValues: InternalRole[] = ["STALL_STAFF", "CANTEEN_ADMIN", "SCHOOL_ADMIN", "OPERATOR"];
 const roleLabels = ["档口员工", "食堂管理员", "校方管理员", "平台运营"];
 const roleIndex = ref(0);
@@ -75,7 +79,6 @@ const selectedRole = computed<InternalRole>(() => roleValues[roleIndex.value]);
 
 const form = reactive({
   username: "",
-  initPassword: "",
   nickname: "",
 });
 const canteenIdText = ref("");
@@ -99,6 +102,8 @@ function onRoleChange(event: { detail: { value: string | number } }) {
 }
 
 async function handleCreate() {
+  if (submitting.value) return;
+  const requestToken = authStore.token;
   const needCanteen = selectedRole.value === "STALL_STAFF" || selectedRole.value === "CANTEEN_ADMIN";
   const needStall = selectedRole.value === "STALL_STAFF";
   const canteenId = needCanteen ? parsePositiveInt(canteenIdText.value) : null;
@@ -114,16 +119,21 @@ async function handleCreate() {
 
   submitting.value = true;
   try {
-    const created = await createInternalAccount({
+    const { initialPassword, ...created } = await createInternalAccount({
       username: form.username.trim(),
-      initPassword: form.initPassword,
       nickname: form.nickname.trim(),
       role: selectedRole.value,
       boundCanteenId: canteenId,
       boundStallId: stallId,
     });
+    if (!pageVisible || requestToken !== authStore.token) return;
     lastCreated.value = created;
-    uni.showToast({ title: "创建成功", icon: "success" });
+    uni.showModal({
+      title: "初始密码仅显示一次",
+      content: "账号 " + created.username + " 的初始密码为 " + initialPassword + "。请安全交付本人并提醒其首次登录改密。",
+      showCancel: false,
+      confirmText: "我已记录",
+    });
   } catch (err) {
     uni.showToast({ title: (err as Error).message || "创建失败", icon: "none" });
   } finally {
