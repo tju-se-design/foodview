@@ -146,6 +146,20 @@ DB_NAME=foodview EXPECTED_FLYWAY_VERSION=2 EXPECTED_MIN_ACCOUNTS=1 \
 3. 写入前最后一次复核目标。导入后重新比对清单，失败则不启动后端。MySQL DDL 无法整批回滚。版本不符、迁移历史损坏、空库或严重缺表不适用此原地恢复流程。此时应保全原库，在独立环境验证备份与匹配的应用版本，另行审批迁移或切换方案，不要清空原库或删除数据卷。
 4. 确认数据后输入 `YES` 启动后端。脚本等待容器健康检查通过。按 §3.3 核对反向代理、登录和关键业务读取，再恢复外部访问。启动超时需检查后端日志，不能视为恢复成功。
 
+### 5.4 在本机回归备份与恢复
+
+在含生产编排的仓库根目录执行。脚本通过 Nginx 检查管理端点的对外可见性。后端直连路径由账号集成测试另行核对。需要 Docker Compose v2、Bash、GNU sed、curl 以及 §5 的工具。脚本只接受本机已构建的镜像，使用全新项目、临时卷、合成账号和回环地址上的随机端口。请在开发机运行，勿传入生产配置或业务备份。
+
+```bash
+docker compose --env-file .env.prod.example -p fvregression -f docker-compose.prod.yml build backend nginx
+docker image inspect mysql:8.4 >/dev/null || docker pull mysql:8.4
+TEST_BACKEND_IMAGE=fvregression-backend TEST_NGINX_IMAGE=fvregression-nginx bash scripts/test-database.sh 2
+```
+
+最后一个参数须与镜像内最新 Flyway 迁移一致。示例适用于只有 V2 的分支，加入 V3 后传 `3`。脚本依次检查服务暴露范围、备份完整性、错误目标库、版本和表集合、失败迁移、最少账号数及演练超时。每次拒绝后检查服务启动时间、数据标记和代理健康状态。成功恢复需同时看到应急快照、原始数据标记和恢复后的健康响应。脚本退出时清理本次项目和临时快照，保留镜像供复跑。
+
+该回归不检验线上证书、外部域名或真实灾备介质。生产恢复仍按 §5.3 由运维分两次确认。
+
 ---
 
 ## 6. 常见问题排查
