@@ -157,3 +157,39 @@ test("generated credential is displayed once and excluded from account state", a
   assert.match(mocks.modal.content, /one-time/);
   assert.equal("initialPassword" in view.lastCreated.value, false);
 });
+
+test("late status update after operator switch does not leak state or toast", async () => {
+  const mocks = fixture();
+  const toasts = [];
+  mocks.uni.showToast = (opts) => toasts.push(opts);
+  const pendingToggle = Promise.withResolvers();
+  const pendingManage = Promise.withResolvers();
+  let call = 0;
+  mocks.store.token = "operator-A";
+  mocks["@/api/adminAccount"] = {
+    createInternalAccount: async () => ({ id: 7, username: "staff7", status: "ACTIVE", initialPassword: "secret" }),
+    updateAccountStatus: () => (++call === 1 ? pendingToggle.promise : pendingManage.promise),
+  };
+  const view = page("admin-accounts", "roleIndex,manageAccountIdText,handleCreate,toggleStatus,handleManageStatus,lastCreated", mocks);
+  view.roleIndex.value = 2;
+  await view.handleCreate();
+  assert.equal(view.lastCreated.value.id, 7);
+
+  // Switch operator while toggleStatus is in-flight -> lastCreated clears and late response is ignored
+  const toggleReq = view.toggleStatus();
+  mocks.store.token = "operator-B";
+  await tick();
+  assert.equal(view.lastCreated.value, null);
+  pendingToggle.resolve({ id: 7, username: "staff7", status: "DISABLED" });
+  await toggleReq;
+  assert.equal(view.lastCreated.value, null);
+  assert.equal(toasts.length, 0);
+
+  // Switch operator while handleManageStatus is in-flight -> late rejection produces no stale toast
+  view.manageAccountIdText.value = "7";
+  const manageReq = view.handleManageStatus("ACTIVE");
+  mocks.store.token = "";
+  pendingManage.reject(new Error("old session failed"));
+  await manageReq;
+  assert.equal(toasts.length, 0);
+});
