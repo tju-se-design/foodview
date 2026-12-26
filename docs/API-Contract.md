@@ -168,6 +168,7 @@
 | --- | --- | --- | --- | --- | --- |
 | `GET` | `/api/canteens` | 获取全校食堂概况列表（位置、开放时间、价格区间、在架菜数） | `VISITOR`（全部） | 无 | — |
 | `GET` | `/api/canteens/{id}` | 获取食堂详情及下属档口与菜品分布 | `VISITOR`（全部） | Path: `id` | `2001` |
+| `GET` | `/api/admin/stalls` | 列出本食堂的档口（含已停用），供维护页选择 | `CANTEEN_ADMIN` | Query: `canteenId` | `403`, `1006` |
 | `POST` | `/api/admin/stalls` | 食堂管理员在本食堂新增档口 | `CANTEEN_ADMIN` | `{ "canteenId", "name", "floorLocation", "openHours" }` | `403`, `1006`, `409` |
 | `PUT` | `/api/admin/stalls/{id}` | 食堂管理员更新本食堂档口信息或启停状态 | `CANTEEN_ADMIN` | `{ "name", "floorLocation", "openHours", "status" }` | `403`, `1006`, `2002` |
 
@@ -175,16 +176,23 @@
 
 | 方法 | 路径 | 功能说明 | 允许角色 | 核心请求参数 / Body | 关键错误码 |
 | --- | --- | --- | --- | --- | --- |
-| `GET` | `/api/dishes/search` | 按菜名跨食堂搜索（排除下架；售罄保留标识并排在售后方） | `VISITOR`（全部） | Query: `keyword`, `canteenId`, `category`, `page`, `size` | `400` |
+| `GET` | `/api/dishes/search` | 按菜名跨食堂搜索，支持价格区间和价格升序（排除下架；售罄始终排在在售、限时之后） | `VISITOR`（全部） | Query: `keyword`, `canteenId`, `category`, `minPriceCents`, `maxPriceCents`, `sort`, `page`, `size` | `400` |
 | `GET` | `/api/stall-dishes/{id}` | 查看档口菜品详情（含档口价、供应态、五维均分、想尝票数与公开评价摘要；已下架即使通过旧链接访问也返回 `404`，见 `UC-102` 备选流 1a） | `VISITOR`（全部） | Path: `id` | `404`, `2003` |
 | `GET` | `/api/dishes/{archiveId}/compare` | 跨档口对比同一菜品档案的价格、均分与供应态（**P1 `FR-103`**） | `VISITOR`（全部） | Path: `archiveId` | `2003` |
+| `GET` | `/api/staff/stalls/{id}/dishes` | 在授权档口内列出可维护菜品（含已下架） | `STALL_STAFF`、`CANTEEN_ADMIN` | Path: `id`（档口 ID） | `403`, `1006`, `2002` |
+| `GET` | `/api/admin/dish-archives` | 上架前分页查询有效档案（含尚无在架档口的档案），菜名完全匹配项优先 | `CANTEEN_ADMIN` | Query: `keyword`, `page`, `size` | `400`, `403` |
 | `POST` | `/api/admin/stalls/{stallId}/dishes` | 食堂管理员为本食堂档口上架新菜品（绑定或新建 `dish_archive`） | `CANTEEN_ADMIN` | `{ "dishArchiveId", "dishName", "category", "priceCents", "description" }` | `403`, `1006`, `2004` |
-| `PATCH` | `/api/admin/stall-dishes/{id}/listing` | 食堂管理员上下架本食堂档口菜品 | `CANTEEN_ADMIN` | `{ "listingStatus": "OFF_SHELF" }` | `403`, `1006`, `2003` |
-| `PATCH` | `/api/staff/stall-dishes/{id}/supply` | 档口员工/食堂管理员更新供应状态（在售/售罄/常规限时） | `STALL_STAFF`、`CANTEEN_ADMIN` | `{ "supplyStatus": "REGULAR_LIMITED", "limitedStartAt", "limitedEndAt" }` | `403`, `1006`, `2005` |
-| `PATCH` | `/api/staff/stall-dishes/{id}/price` | 档口员工/食堂管理员改价（事务内同步写 `price_history`） | `STALL_STAFF`、`CANTEEN_ADMIN` | `{ "newPriceCents": 1600 }` | `400`, `403`, `1006` |
+| `POST` / `PATCH` | `/api/admin/stall-dishes/{id}/listing` | 食堂管理员上下架本食堂档口菜品 | `CANTEEN_ADMIN` | `{ "listingStatus": "OFF_SHELF" }` | `403`, `1006`, `2003` |
+| `POST` / `PATCH` | `/api/staff/stall-dishes/{id}/supply` | 档口员工/食堂管理员更新供应状态（在售/售罄/常规限时） | `STALL_STAFF`、`CANTEEN_ADMIN` | `{ "supplyStatus": "REGULAR_LIMITED", "limitedStartAt", "limitedEndAt" }` | `403`, `1006`, `2005` |
+| `POST` / `PATCH` | `/api/staff/stall-dishes/{id}/price` | 档口员工/食堂管理员改价（事务内同步写 `price_history`） | `STALL_STAFF`、`CANTEEN_ADMIN` | `{ "newPriceCents": 1600 }` | `400`, `403`, `1006` |
 | `GET` | `/api/ops/dish-archives/duplicates` | 平台运营查看疑似重复菜品档案候选列表及关联档口/票数摘要（`UC-603`） | `OPERATOR` | Query: `page`, `size` | `403` |
 | `POST` | `/api/ops/dish-archives/merge` | 平台运营合并重复/争议菜品档案（迁移关联并去重想尝票） | `OPERATOR` | `{ "sourceArchiveId": 108, "targetArchiveId": 12, "reason": "同名重复建档" }` | `403`, `2003`, `2006` |
 | `POST` | `/api/ops/dish-archives/duplicates/dismiss` | 平台运营将候选对标记为“非重复”，后续不再提示（`UC-603` 备选流 2a） | `OPERATOR` | `{ "archiveIdA": 108, "archiveIdB": 12 }` | `403`, `2003` |
+
+- 上下架、改价与供应维护：H5 和微信小程序统一发送 `POST`，后端兼容 `PATCH`。普通限时起止按 `yyyy-MM-dd HH:mm:ss` 传递。
+- 搜索的价格上下限均以非负整数分传递，包含边界，可单独传入；上下限倒挂时返回 `400`。排序默认 `RELEVANCE`，`PRICE_ASC` 在同一供应分组内按价格升序。
+- 当前 P2 实现提供食堂、档口、菜品目录与维护。搜索与详情可展示服务端返回的档案级 `avgScores`，详情通过 P3 的公开评价端点分页加载该档口的评价。评分及评价的真实数据待 P3 联调，`wantVoteCount` 待 P4 联调。P3 可通过 `DishService.requireListed(stallDishId)` 取得仍对外可见的菜品及其档案、档口和食堂 ID。
+- 食堂详情返回 `{ canteen, stalls, categories, priceBands }`；菜品新上架成功返回档口菜品 ID。
 
 **典型示例：`GET /api/dishes/search?keyword=黄焖鸡&page=1&size=10`**
 
@@ -221,11 +229,11 @@
         "priceCents": 1500,
         "supplyStatus": "SOLD_OUT",
         "avgScores": {
-          "taste": 4.0,
-          "price": 4.4,
-          "portion": 4.1,
-          "supply": 3.5,
-          "hygiene": 4.0
+          "taste": 4.4,
+          "price": 4.1,
+          "portion": 4.3,
+          "supply": 4.5,
+          "hygiene": 4.2
         },
         "wantVoteCount": 87
       }

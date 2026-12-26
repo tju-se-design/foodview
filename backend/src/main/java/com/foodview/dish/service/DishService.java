@@ -1,0 +1,211 @@
+package com.foodview.dish.service;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.foodview.account.security.DataScopeChecker;
+import com.foodview.common.api.ErrorCode;
+import com.foodview.common.api.PageResult;
+import com.foodview.common.exception.BizException;
+import com.foodview.dish.dto.DishDTO;
+import com.foodview.dish.entity.DishArchiveEntity;
+import com.foodview.dish.entity.PriceHistoryEntity;
+import com.foodview.dish.entity.StallDishEntity;
+import com.foodview.dish.mapper.DishArchiveMapper;
+import com.foodview.dish.mapper.PriceHistoryMapper;
+import com.foodview.dish.mapper.StallDishMapper;
+import com.foodview.dish.vo.DishVO;
+import com.foodview.shop.service.ShopService;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.util.List;
+
+@Service
+public class DishService {
+
+    private static final String LISTED = DishDTO.ListingStatus.LISTED.name();
+    private static final String OFF_SHELF = DishDTO.ListingStatus.OFF_SHELF.name();
+    private static final String AVAILABLE = DishDTO.SupplyStatus.AVAILABLE.name();
+    private static final String TRIAL_LIMITED = "TRIAL_LIMITED";
+
+    private final StallDishMapper dishes;
+    private final DishArchiveMapper archives;
+    private final PriceHistoryMapper prices;
+    private final ShopService shops;
+    private final DataScopeChecker dataScope;
+
+    public DishService(StallDishMapper dishes, DishArchiveMapper archives, PriceHistoryMapper prices,
+                       ShopService shops, DataScopeChecker dataScope) {
+        this.dishes = dishes;
+        this.archives = archives;
+        this.prices = prices;
+        this.shops = shops;
+        this.dataScope = dataScope;
+    }
+
+    public PageResult<DishVO> search(DishDTO.SearchFilter filter, long page, long size) {
+        if (filter.minPriceCents() != null && filter.maxPriceCents() != null
+                && filter.minPriceCents() > filter.maxPriceCents()) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "最低价格不能高于最高价格");
+        }
+        var request = new Page<DishVO>(page, size);
+        var results = dishes.search(request, filter);
+        return new PageResult<>(results, request.getTotal(), page, size);
+    }
+
+    public DishVO requireListed(Long id) {
+        var dish = dishes.findPublicDish(id);
+        if (dish == null) {
+            throw new BizException(ErrorCode.DISH_NOT_FOUND);
+        }
+        return dish;
+    }
+
+    public List<DishVO> listManagedStallDishes(Long operatorId, String jti, Long stallId) {
+        var stall = shops.requireStall(stallId);
+        dataScope.assertStallAccess(operatorId, jti, stallId, stall.canteenId());
+        return dishes.listStallDishes(stallId);
+    }
+
+    public PageResult<DishVO.Archive> findArchives(Long operatorId, String jti, String keyword, long page, long size) {
+        dataScope.requireActiveSession(operatorId, jti);
+        var request = new Page<DishVO.Archive>(page, size);
+        var records = archives.findActiveByName(request, keyword.strip());
+        return new PageResult<>(records, request.getTotal(), page, size);
+    }
+
+    @Transactional
+    public Long create(Long operatorId, String jti, Long stallId, DishDTO.Create dto) {
+        var stall = shops.requireStall(stallId);
+        dataScope.assertCanteenAccess(operatorId, jti, stall.canteenId());
+        shops.lockCanteen(stall.canteenId());
+        var dish = new StallDishEntity();
+        dish.setStallId(stallId);
+        dish.setDishArchiveId(resolveArchive(dto));
+        dish.setPriceCents(dto.priceCents().intValueExact());
+        dish.setListingStatus(LISTED);
+        dish.setSupplyStatus(AVAILABLE);
+        try {
+            dishes.insert(dish);
+        } catch (DuplicateKeyException ex) {
+            throw new BizException(ErrorCode.STALL_DISH_DUPLICATE);
+        }
+        shops.refreshPriceRange(stall.canteenId());
+        return dish.getId();
+    }
+
+    @Transactional
+    public void updateListing(Long operatorId, String jti, Long id, DishDTO.Listing dto) {
+        var stall = shops.requireStall(requireStoredDish(id).getStallId());
+        dataScope.assertCanteenAccess(operatorId, jti, stall.canteenId());
+        shops.lockCanteen(stall.canteenId());
+        var dish = lockDish(id);
+        String listingStatus = dto.listingStatus().name();
+        if (listingStatus.equals(dish.getListingStatus())) {
+            return;
+        }
+        requireRegular(dish);
+        writeState(id, listingStatus, LISTED.equals(listingStatus) ? AVAILABLE : OFF_SHELF, null, null);
+        shops.refreshPriceRange(stall.canteenId());
+    }
+
+    @Transactional
+    public void updateSupply(Long operatorId, String jti, Long id, DishDTO.Supply dto) {
+        boolean limited = dto.supplyStatus() == DishDTO.SupplyStatus.REGULAR_LIMITED;
+        if (limited && (dto.limitedStartAt() == null || dto.limitedEndAt() == null
+                || !dto.limitedStartAt().isBefore(dto.limitedEndAt()))) {
+            throw new BizException(ErrorCode.INVALID_SUPPLY_TIME_RANGE);
+        }
+        var stall = shops.requireStall(requireStoredDish(id).getStallId());
+        dataScope.assertStallAccess(operatorId, jti, stall.id(), stall.canteenId());
+        shops.lockCanteen(stall.canteenId());
+        var dish = lockDish(id);
+        requireListedForWrite(dish);
+        requireRegular(dish);
+        writeState(id, LISTED, dto.supplyStatus().name(),
+                limited ? dto.limitedStartAt() : null, limited ? dto.limitedEndAt() : null);
+    }
+
+    @Transactional
+    public void updatePrice(Long operatorId, String jti, Long id, DishDTO.Price dto) {
+        var stall = shops.requireStall(requireStoredDish(id).getStallId());
+        dataScope.assertStallAccess(operatorId, jti, stall.id(), stall.canteenId());
+        shops.lockCanteen(stall.canteenId());
+        var dish = lockDish(id);
+        requireListedForWrite(dish);
+        int newPriceCents = dto.newPriceCents().intValueExact();
+        if (newPriceCents == dish.getPriceCents()) {
+            return;
+        }
+        dishes.update(Wrappers.<StallDishEntity>lambdaUpdate().eq(StallDishEntity::getId, id)
+                .set(StallDishEntity::getPriceCents, newPriceCents)
+                .setSql("version = version + 1"));
+        var change = new PriceHistoryEntity();
+        change.setStallDishId(id);
+        change.setOldPriceCents(dish.getPriceCents());
+        change.setNewPriceCents(newPriceCents);
+        change.setOperatorId(operatorId);
+        change.setChangedAt(LocalDateTime.now(ZoneId.of("Asia/Shanghai")));
+        prices.insert(change);
+        shops.refreshPriceRange(stall.canteenId());
+    }
+
+    private Long resolveArchive(DishDTO.Create dto) {
+        if (dto.dishArchiveId() != null) {
+            var existing = archives.selectById(dto.dishArchiveId());
+            if (existing == null || !"ACTIVE".equals(existing.getStatus())) {
+                throw new BizException(ErrorCode.DISH_NOT_FOUND);
+            }
+            return existing.getId();
+        }
+        if (dto.dishName() == null || dto.dishName().isBlank() || dto.category() == null || dto.category().isBlank()) {
+            throw new BizException(ErrorCode.INVALID_PARAM, "新建档案须填写菜名和品类");
+        }
+        var archive = new DishArchiveEntity();
+        archive.setDishName(dto.dishName().strip());
+        archive.setCategory(dto.category().strip());
+        archive.setDescription(dto.description() == null || dto.description().isBlank() ? null : dto.description().strip());
+        archive.setStatus("ACTIVE");
+        archives.insert(archive);
+        return archive.getId();
+    }
+
+    private StallDishEntity requireStoredDish(Long id) {
+        return requireDish(dishes.selectById(id));
+    }
+
+    private StallDishEntity lockDish(Long id) {
+        return requireDish(dishes.findForUpdate(id));
+    }
+
+    private StallDishEntity requireDish(StallDishEntity dish) {
+        if (dish == null) {
+            throw new BizException(ErrorCode.DISH_NOT_FOUND);
+        }
+        return dish;
+    }
+
+    private void requireListedForWrite(StallDishEntity dish) {
+        if (!LISTED.equals(dish.getListingStatus())) {
+            throw new BizException(ErrorCode.CONFLICT, "请先上架该菜品");
+        }
+    }
+
+    private void requireRegular(StallDishEntity dish) {
+        if (TRIAL_LIMITED.equals(dish.getSupplyStatus())) {
+            throw new BizException(ErrorCode.CONFLICT, "请通过试供流程变更供应状态");
+        }
+    }
+
+    private void writeState(Long id, String listingStatus, String supplyStatus, LocalDateTime start, LocalDateTime end) {
+        dishes.update(Wrappers.<StallDishEntity>lambdaUpdate().eq(StallDishEntity::getId, id)
+                .set(StallDishEntity::getListingStatus, listingStatus)
+                .set(StallDishEntity::getSupplyStatus, supplyStatus)
+                .set(StallDishEntity::getLimitedStartAt, start)
+                .set(StallDishEntity::getLimitedEndAt, end)
+                .setSql("version = version + 1"));
+    }
+}

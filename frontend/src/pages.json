@@ -25,6 +25,27 @@
       }
     }
   ],
+  "subPackages": [
+    {
+      "root": "pages/visitor",
+      "pages": [
+        { "path": "canteens", "style": { "navigationBarTitleText": "食堂概况" } }
+      ]
+    },
+    {
+      "root": "pages/dish",
+      "pages": [
+        { "path": "search", "style": { "navigationBarTitleText": "按菜名搜索" } },
+        { "path": "detail", "style": { "navigationBarTitleText": "菜品详情" } }
+      ]
+    },
+    {
+      "root": "pages/stall",
+      "pages": [
+        { "path": "manage", "style": { "navigationBarTitleText": "档口管理" } }
+      ]
+    }
+  ],
   "globalStyle": {
     "navigationBarTextStyle": "black",
     "navigationBarTitleText": "食见",
