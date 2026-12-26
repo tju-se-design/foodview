@@ -59,7 +59,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { onShow, onHide, onUnload } from "@dcloudio/uni-app";
 import { createInternalAccount, updateAccountStatus } from "@/api/adminAccount";
 import type { AccountInfo, AccountRole } from "@/api/auth";
@@ -87,6 +87,13 @@ const manageAccountIdText = ref("");
 const submitting = ref(false);
 const statusUpdating = ref(false);
 const lastCreated = ref<AccountInfo | null>(null);
+
+watch(
+  () => authStore.token,
+  () => {
+    lastCreated.value = null;
+  },
+);
 
 function parsePositiveInt(raw: string): number | null {
   const trimmed = raw.trim();
@@ -135,13 +142,17 @@ async function handleCreate() {
       confirmText: "我已记录",
     });
   } catch (err) {
-    uni.showToast({ title: (err as Error).message || "创建失败", icon: "none" });
+    if (requestToken === authStore.token) {
+      uni.showToast({ title: (err as Error).message || "创建失败", icon: "none" });
+    }
   } finally {
     submitting.value = false;
   }
 }
 
 async function handleManageStatus(targetStatus: "ACTIVE" | "DISABLED") {
+  if (statusUpdating.value) return;
+  const requestToken = authStore.token;
   const accountId = parsePositiveInt(manageAccountIdText.value);
   if (!accountId || Number.isNaN(accountId)) {
     uni.showToast({ title: "请填写有效的正整数账号 ID", icon: "none" });
@@ -150,27 +161,39 @@ async function handleManageStatus(targetStatus: "ACTIVE" | "DISABLED") {
   statusUpdating.value = true;
   try {
     const updated = await updateAccountStatus(accountId, targetStatus);
+    if (requestToken !== authStore.token) return;
     if (lastCreated.value && lastCreated.value.id === updated.id) {
       lastCreated.value = updated;
     }
     uni.showToast({ title: `账号 #${updated.id} 已切换为 ${updated.status}`, icon: "success" });
   } catch (err) {
-    uni.showToast({ title: (err as Error).message || "操作失败", icon: "none" });
+    if (requestToken === authStore.token) {
+      uni.showToast({ title: (err as Error).message || "操作失败", icon: "none" });
+    }
   } finally {
     statusUpdating.value = false;
   }
 }
 
 async function toggleStatus() {
-  if (!lastCreated.value) {
+  if (!lastCreated.value || statusUpdating.value) {
     return;
   }
+  const requestToken = authStore.token;
+  const targetId = lastCreated.value.id;
   const nextStatus = lastCreated.value.status === "ACTIVE" ? "DISABLED" : "ACTIVE";
+  statusUpdating.value = true;
   try {
-    lastCreated.value = await updateAccountStatus(lastCreated.value.id, nextStatus);
+    const updated = await updateAccountStatus(targetId, nextStatus);
+    if (requestToken !== authStore.token) return;
+    lastCreated.value = updated;
     uni.showToast({ title: `已切换为 ${nextStatus}`, icon: "success" });
   } catch (err) {
-    uni.showToast({ title: (err as Error).message || "操作失败", icon: "none" });
+    if (requestToken === authStore.token) {
+      uni.showToast({ title: (err as Error).message || "操作失败", icon: "none" });
+    }
+  } finally {
+    statusUpdating.value = false;
   }
 }
 </script>
