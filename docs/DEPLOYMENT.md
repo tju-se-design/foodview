@@ -139,22 +139,50 @@ mv "$TMP_FILE" "$OUT_FILE"
 find "$BACKUP_DIR" -name "${DB_NAME}_*.sql.gz" -mtime +14 -delete
 ```
 
-### 5.2 隔离恢复演练步骤
+### 5.2 隔离恢复演练（严禁在生产容器执行）
 
-建议在独立临时库或停写窗口演练恢复，确认核心表与 Flyway 迁移历史完整：
+演练必须启动**独立临时 MySQL 8.4 容器与匿名卷**，绝不连接生产容器 `foodview-mysql-prod` 或挂载生产数据卷：
 
 ```bash
-# 1. 加载环境变量
+# 1. 指定待验备份包与独立临时容器（仅用于演练，不接生产网络）
+DB_NAME="foodview"
+BACKUP_FILE="/var/backups/foodview/${DB_NAME}_YYYY-MM-DD_033000.sql.gz"
+DRILL_PASS="drill_temp_pass_only"
+
+gzip -t "$BACKUP_FILE"
+docker run -d --rm --name foodview-mysql-restore-drill \
+  -e MYSQL_ROOT_PASSWORD="$DRILL_PASS" \
+  -e TZ=Asia/Shanghai \
+  mysql:8.4 --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
+
+# 2. 等待临时容器就绪后导入备份（绝不写入 foodview-mysql-prod）
+until docker exec foodview-mysql-restore-drill mysqladmin ping -h 127.0.0.1 -uroot -p"$DRILL_PASS" --silent; do sleep 2; done
+gunzip -c "$BACKUP_FILE" | docker exec -i foodview-mysql-restore-drill sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'
+
+# 3. 核对迁移版本与关键表行数，并确认生产容器未受影响
+docker exec foodview-mysql-restore-drill sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$1" -e "SHOW TABLES; SELECT version, description, success FROM flyway_schema_history; SELECT COUNT(*) AS account_count FROM account;"' -- "$DB_NAME"
+
+# 4. 演练结束立即销毁临时容器与匿名卷
+docker rm -fv foodview-mysql-restore-drill
+```
+
+### 5.3 生产灾难恢复（仅限故障停写窗口，人工二次确认后执行）
+
+```bash
+# 1. 停止后端写入，防止恢复过程中产生脏写；先对当前生产库留存应急快照
+docker compose --env-file .env.prod -f docker-compose.prod.yml stop backend
 set -a && source .env.prod && set +a
 DB_NAME="${DB_NAME:-foodview}"
 BACKUP_FILE="/var/backups/foodview/${DB_NAME}_YYYY-MM-DD_033000.sql.gz"
 
-# 2. 校验备份包完整性并恢复
+# 2. 校验备份完整性并导入生产库
 gzip -t "$BACKUP_FILE"
 gunzip -c "$BACKUP_FILE" | docker exec -i foodview-mysql-prod sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'
 
-# 3. 核对迁移版本与关键表行数
-docker exec foodview-mysql-prod sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$1" -e "SHOW TABLES; SELECT version, description, success FROM flyway_schema_history; SELECT COUNT(*) AS account_count FROM account;"' -- "$DB_NAME"
+# 3. 核对迁移历史与关键表后重启后端并验证健康探针
+docker exec foodview-mysql-prod sh -c 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$1" -e "SELECT version, description, success FROM flyway_schema_history; SELECT COUNT(*) AS account_count FROM account;"' -- "$DB_NAME"
+docker compose --env-file .env.prod -f docker-compose.prod.yml start backend
+curl -fsS http://127.0.0.1/api/actuator/health
 ```
 
 ---
