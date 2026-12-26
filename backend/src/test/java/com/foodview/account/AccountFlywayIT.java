@@ -30,6 +30,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -67,7 +68,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 验证 TC-AUTH-01～05 的账号与鉴权部分、TC-AUTH-07、TC-NFR-03 及并发事务顺序。菜品写接口需 P2 联调。
  */
 @SpringBootTest
-@AutoConfigureMockMvc
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @Testcontainers
 @ActiveProfiles("it")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
@@ -136,11 +137,16 @@ class AccountFlywayIT {
     @BeforeAll
     static void seedScope(@Autowired JdbcTemplate db) {
         if (db.queryForObject("SELECT COUNT(*) FROM flyway_schema_history WHERE version = '3'", Integer.class) == 0) {
-            db.execute("CREATE TABLE canteen (id BIGINT PRIMARY KEY)");
-            db.execute("CREATE TABLE stall (id BIGINT PRIMARY KEY, canteen_id BIGINT, status VARCHAR(16))");
-            db.execute("INSERT INTO canteen VALUES (1), (2)");
-            db.execute("INSERT INTO stall VALUES (1, 1, 'ACTIVE'), (2, 2, 'ACTIVE'), (3, 1, 'INACTIVE')");
+            db.execute("CREATE TABLE canteen (id BIGINT PRIMARY KEY, name VARCHAR(64) NOT NULL)");
+            db.execute("CREATE TABLE stall (id BIGINT PRIMARY KEY, canteen_id BIGINT NOT NULL,"
+                    + " name VARCHAR(64) NOT NULL, status VARCHAR(16) NOT NULL)");
         }
+        // V3 creates the real tables without seed rows. Both schemas need the same scope fixtures.
+        db.execute("INSERT INTO canteen (id, name) VALUES (1, '食堂甲'), (2, '食堂乙')");
+        db.execute("""
+                INSERT INTO stall (id, canteen_id, name, status) VALUES
+                (1, 1, '档口甲', 'ACTIVE'), (2, 2, '档口乙', 'ACTIVE'), (3, 1, '停用档口', 'INACTIVE')
+                """);
     }
 
     @AfterEach

@@ -131,8 +131,8 @@
 | --- | --- | --- | --- | --- | --- |
 | `TC-NFR-01` | `NFR-501`、`NFR-502` / `UC-NFR-01` | 性能压测 | 基准库预装 1 万学生、50 档口、500 档口菜品、5 万评价/工单，使用 `k6` 对搜菜、详情、看板施加 100 QPS 持续 5 分钟；Lighthouse 测 H5 首屏 | 核心查询接口 `P95 <= 500ms`、错误率 `= 0%`；常规网络 H5 首屏可交互 `<= 2s`（如实回填实测值与调优记录） | `v0.3` |
 | `TC-NFR-02` | `NFR-506` / `UC-NFR-02` | 安全集成 | 分别用访客、非作者学生、作者本人、本档口员工、本食堂管理员、校方管理员、运营 7 种视角调用评价、工单、举报接口 | 访客/非作者响应 JSON 中不存在 `studentId`/`wechatOpenid`/`replyContent`/`rejectReason`/`internalRemark`；作者不可见 `internalRemark` 与举报记录；全矩阵 100% 精准脱敏 | `v0.2` & `v0.3` |
-| `TC-NFR-03` | `NFR-505` | 安全集成 | 评价正文输入 `<script>alert(1)</script>` 与 SQL 注入片段 `' OR 1=1 --`；直接请求 `/api/actuator/env`、`/api/actuator/beans` | 后端参数化绑定不触发 SQL 异常，H5 Vue 模板默认转义不执行脚本；非 `health` Actuator 端点返回 `404` | `v0.3` |
-| `TC-NFR-04` | `NFR-508` | CI 门禁 | 故意提交破坏单测或 TS 类型错误的测试分支 PR，验证 GitHub Actions | `backend` 或 `frontend` CI 自动标红阻断合并；修复后全绿放行 | `v0.1` ~ `v0.3` |
+| `TC-NFR-03` | `NFR-505` | 安全集成 | 评价正文输入 `<script>alert(1)</script>` 与 SQL 注入片段 `' OR 1=1 --`；通过后端和代理分别请求 `/api/actuator`、`/api/actuator/`、`/api/actuator/env`、`/api/actuator/beans` 与健康路径 | 后端参数化绑定不触发 SQL 异常，H5 Vue 模板默认转义不执行脚本；非 `health` Actuator 端点返回 `404` | `v0.3` |
+| `TC-NFR-04` | `NFR-508` | CI 门禁 | 在 v0.1 放行前用独立测试 PR 分别验证单测、集成测试和 TS 类型错误，v0.3 复验。检查失败输出不含请求头、明文凭据或完整响应 | `backend` 或 `frontend` CI 自动标红阻断合并；修复后全绿放行 | `v0.1` ~ `v0.3` |
 | `TC-NFR-05` | `NFR-504`、`NFR-507`、`SRS C1` | 兼容与体积 | 在 Chrome/Edge/Safari 及 PC 宽屏验证 `@media` 布局；执行 `pnpm build:mp-weixin` 检查主包体积 | 页面无横向溢出、空态引导完整；微信小程序主包体积 `<= 2MB` | `v0.1` & `v0.3` |
 | `TC-NFR-06` | `NFR-508`、`NFR-509` | 部署与迁移 | 在全新环境中执行 `docker compose down -v && docker compose up -d` 启动空库（`v0.1` 验 `V2~V4`，`v0.2` 验 `V2~V6`，`v0.3` 验全量 `V2~V6` + 生产部署手册拉起） | 对应阶段 Flyway 脚本一次性无错重放，`/api/actuator/health` 返回 `UP`，容器重启数据不丢失 | `v0.1` ~ `v0.3` |
 | `TC-P1-01` | `FR-103` / `UC-103` | 验收（P1） | 在跨食堂搜菜结果勾选 2~4 个档口的同名菜品执行对比 | 同屏对齐展示价格、当前供应状态与五维均分，支持跳转详情 | `v0.3`（弹性） |
@@ -146,7 +146,7 @@
 
 | 环境 | 运行形态 | 数据隔离策略 | 用途 |
 | --- | --- | --- | --- |
-| **本地开发/自测环境** | 宿主机 JDK 25 + Vite + Docker MySQL 8.4（`docker-compose.yml`） | 由 Testcontainers 创建独立 MySQL 8.4 实例重放迁移，保留本地开发数据卷 | 单元测试、接口联调、微信开发者工具验证 |
+| **本地开发/自测环境** | 宿主机 JDK 25 + Vite + Docker MySQL 8.4（`docker-compose.yml`） | 由 Testcontainers 创建独立 MySQL 8.4 实例重放迁移，保留本地开发数据卷。V2 单独运行时才建最小模拟表。加入 V3 后使用真实迁移表，两种情况都显式插入两座食堂和三个档口的合成测试数据 | 单元测试、接口联调、微信开发者工具验证 |
 | **GitHub Actions CI 环境** | `ubuntu-latest`（Temurin JDK 25 + Node 26 + pnpm 12.18.0） | `backend-unit` 跑无库单测，`backend-integration` 在独立 Testcontainers MySQL 8.4 中重放 Flyway 并跑集成测试。两个结果均成功才通过必需检查 `backend`，前端单独验收 | 每次 Push / PR 自动门禁 |
 | **压测与生产演练环境** | 单机 Linux Docker Compose（Nginx + Backend + MySQL 8.4） | 预置 1 万学生量级可复现基准种子 SQL（仅含合成脱敏数据，严禁真实个人信息） | `UC-NFR-01` 性能压测、部署演练与答辩演示 |
 
