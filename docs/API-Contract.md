@@ -133,8 +133,9 @@
 
 **创建及首次登录（UC-602）**
 
-- `POST /api/admin/accounts` 无需传初始密码。成功返回 `200/0`，`data` 包含常规账号字段和一次性的 `initialPassword`。客户端用弹窗单次展示并提醒安全交付，不将密码放入账号缓存。后续登录、查询和启停响应均不包含此字段。首次部署引导运营使用独立环境变量，不经过本接口。
+- `POST /api/admin/accounts` 无需传初始密码。成功返回 `200/0`，`data` 包含常规账号字段和一次性的 `initialPassword`。客户端只展示一次。原页面暂时隐藏时，凭据仅在内存中等待同一会话恢复，切换账号或卸载页面立即丢弃。响应丢失时先核对建号结果，避免盲目重试。不得通过查询接口取回明文。后续登录、查询和启停响应均不包含此字段。首次部署引导运营使用独立环境变量，不经过本接口。
 - 食堂不存在、档口停用、档口不存在或不属于指定食堂返回 `400/400`。依赖的 V3 表尚未部署时，涉及绑定的创建请求返回 `501/501`。以上情况不写账号。
+- 内部账号改密时，新密码为 8～64 个 UTF-16 代码单元，且 UTF-8 编码不超过 72 字节。格式不符返回 `400/400`，不更新密码及首登标志。
 - 内部登录的可选字段 `clientType` 为 `H5` 或 `MP_WEIXIN`，缺省为 `H5`，只记入会话审计。标读成功仍返回 `data: null`，客户端重查服务端未读数以处理跨设备重复标读。
 
 **典型示例：`POST /api/auth/internal-login`**
@@ -338,7 +339,7 @@
 | --- | --- | --- | --- | --- |
 | `GET /api/ping` | `PingController.java` 已实现，返回 `{code:0, message:"ok", data:{status:"up"}}` | `src/api/ping.ts` 调用 `request<PingResult>("/ping")`，`pages/index/index.vue` 已消费 | `pom.xml` 未引入 `springdoc-openapi`，无自动生成 OpenAPI JSON | **前后端完全一致**；待引入 OpenAPI 后补齐自动文档。 |
 | `GET /api/actuator/health` | `application.yml` 已配置仅暴露 `health` | 前端不调用 | Actuator 端点不纳入业务 OpenAPI | **符合安全收敛规范**。 |
-| 统一信封与错误处理 | `ApiResponse` 已定义；`ErrorCode` 已拆分为 `httpStatus` 与业务 `code`（含 `400/401/403/404/409/500` 及 `1001~1006`）；`GlobalExceptionHandler` 已统一映射 `BizException`、参数校验、`MethodArgumentTypeMismatchException`、`NoResourceFoundException` 与 `500`；过滤器链 `401/403` 信封处理器已注册 | `src/request/index.ts` 已自动注入 `Authorization: Bearer <token>`，严格区分 `401`（清 Token 并按会话合并防抖）与 `403/1002`（保留登录态），并在类型层限制仅使用 `uni.request` 原生支持的 HTTP 方法（不发送小程序不支持的 `PATCH`） | 未生成 | **P1 公共层与前后端已对齐**；后续由 P2–P5 在 `ErrorCode` 预留号段（`2xxx~5xxx`）追加各域业务码。 |
+| 统一信封与错误处理 | `ApiResponse` 已定义；`ErrorCode` 已拆分为 `httpStatus` 与业务 `code`（含 `400/401/403/404/409/500` 及 `1001~1006`）；`GlobalExceptionHandler` 已统一映射 `BizException`、参数校验、`MethodArgumentTypeMismatchException`、`NoResourceFoundException` 与 `500`；过滤器链 `401/403` 信封处理器已注册 | `src/request/index.ts` 已自动注入 `Authorization: Bearer <token>`，当前会话失效时清除 Token 并合并提示。HTTP 403 或 HTTP 401 且业务码为 `1002` 时保留会话，并在类型层限制仅使用 `uni.request` 原生支持的 HTTP 方法（不发送小程序不支持的 `PATCH`） | 未生成 | **P1 公共层与前后端已对齐**；后续由 P2–P5 在 `ErrorCode` 预留号段（`2xxx~5xxx`）追加各域业务码。 |
 | 6 大业务模块接口（共 55 个） | P1 账号与通知域 **9 个接口**及 `V2__account.sql` 已实现（账号域测试范围见 TEST-PLAN）；其余 P2–P5 46 个业务接口待实现 | P1 `src/api/{auth,notification,adminAccount}.ts`、`stores/auth.ts` 与 `pages/account/` 已实现；其余业务页面待实现 | `springdoc-openapi` 未接入 | **P1 已交付可联调**；P2–P5 46 个接口按 `docs/PLAN.md` 依赖顺序依次落地。 |
 
 ---
@@ -383,7 +384,7 @@ curl.exe -i -X POST http://localhost:8080/api/reviews -H "Content-Type: applicat
 
 ### 5.4 明确标注：当前已实现与未实测接口清单
 
-- **已实现骨架与 P1 账号通知域（2 + 9 = 11 个）**：`GET /api/ping`、`GET /api/actuator/health`、`/api/auth/{wechat-login,dev-login,internal-login,change-password,me}`、`/api/admin/accounts`、`/api/admin/accounts/{id}/status`（`POST`/`PATCH`）、`/api/notifications`、`/api/notifications/{id}/read`（`POST`/`PATCH`）——已完成 `MockMvc` 单测与独立 MySQL 8.4 `AccountFlywayIT` 验证；[#24 评审记录](https://github.com/tju-se-design/foodview/pull/24) 包含原版本开发者工具模拟器的内部登录、通知标读及账号启停验证。新版一次性凭据页面需重新验收，真实微信 `jscode2session`、备案 HTTPS 及真机尚待联调。
+- **已实现骨架与 P1 账号通知域（2 + 9 = 11 个）**：`GET /api/ping`、`GET /api/actuator/health`、`/api/auth/{wechat-login,dev-login,internal-login,change-password,me}`、`/api/admin/accounts`、`/api/admin/accounts/{id}/status`（`POST`/`PATCH`）、`/api/notifications`、`/api/notifications/{id}/read`（`POST`/`PATCH`）——已完成 `MockMvc` 单测与独立 MySQL 8.4 `AccountFlywayIT` 验证；[#24 评审记录](https://github.com/tju-se-design/foodview/pull/24) 包含原版本开发者工具模拟器的内部登录、通知标读及账号启停验证，新版一次性凭据页面、终端审计与标读未读重查已在本地微信开发者工具模拟器完成回归；真实微信 `jscode2session`、备案 HTTPS 及真机尚待联调。
 - **规划契约、尚未实现且未实测（46 个）**：
   - 食堂与档口域（4 个）：`/api/canteens`、`/api/canteens/{id}`、`/api/admin/stalls`、`/api/admin/stalls/{id}`。
   - 菜品与供应域（10 个）：`/api/dishes/search`、`/api/stall-dishes/{id}`、`/api/dishes/{archiveId}/compare`、`/api/admin/stalls/{stallId}/dishes`、`/api/admin/stall-dishes/{id}/listing`、`/api/staff/stall-dishes/{id}/supply`、`/api/staff/stall-dishes/{id}/price`、`/api/ops/dish-archives/duplicates`、`/api/ops/dish-archives/merge`、`/api/ops/dish-archives/duplicates/dismiss`。

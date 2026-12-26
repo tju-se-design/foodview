@@ -193,3 +193,137 @@ test("late status update after operator switch does not leak state or toast", as
   await manageReq;
   assert.equal(toasts.length, 0);
 });
+
+function adminFixture() {
+  const mock = fixture();
+  mock.store.token = "operator";
+  const create = Promise.withResolvers();
+  const update = Promise.withResolvers();
+  const modals = [];
+  const toasts = [];
+  mock.uni.showModal = (opts) => modals.push(opts);
+  mock.uni.showToast = (opts) => toasts.push(opts.title);
+  mock["@/api/adminAccount"] = {
+    createInternalAccount: () => create.promise,
+    updateAccountStatus: () => update.promise,
+  };
+  const view = page("admin-accounts", "roleIndex,handleCreate,lastCreated,toggleStatus", mock);
+  view.roleIndex.value = 2;
+  return { mock, view, create, update, modals, toasts };
+}
+
+for (const action of ["resume", "unload", "switch"]) {
+  test("hidden account creation response on " + action, async () => {
+    const { mock, view, create, modals } = adminFixture();
+    const request = view.handleCreate();
+    mock.hide();
+    create.resolve({ id: 3, username: "demo", initialPassword: "temporary" });
+    await request;
+    assert.equal(modals.length, 0);
+    if (action === "unload") mock.leave();
+    if (action === "switch") mock.store.token = "another";
+    mock.show();
+    mock.show();
+    assert.equal(modals.length, action === "resume" ? 1 : 0);
+    if (action === "resume") {
+      assert.match(modals[0].content, /temporary/);
+      assert.equal("initialPassword" in view.lastCreated.value, false);
+    }
+  });
+}
+
+test("an incomplete result never displays an undefined password", async () => {
+  const { view, create, modals } = adminFixture();
+  const request = view.handleCreate();
+  create.resolve({ id: 8, username: "incomplete" });
+  await request;
+  assert.equal(view.lastCreated.value.id, 8);
+  assert.match(modals[0].content, /请勿重复创建/);
+  assert.doesNotMatch(modals[0].content, /undefined/);
+});
+
+test("network failure warns against duplicate creation", async () => {
+  const { view, create, modals } = adminFixture();
+  const request = view.handleCreate();
+  create.reject(new Error("timeout"));
+  await request;
+  assert.match(modals[0].content, /请勿重复创建/);
+});
+
+test("old toggle cannot replace the latest account card", async () => {
+  const { view, create, update, toasts } = adminFixture();
+  view.lastCreated.value = { id: 1, status: "ACTIVE" };
+  const toggle = view.toggleStatus();
+  const request = view.handleCreate();
+  create.resolve({ id: 2, username: "next", initialPassword: "temporary" });
+  await request;
+  update.resolve({ id: 1, status: "DISABLED" });
+  await toggle;
+  assert.equal(view.lastCreated.value.id, 2);
+  assert.match(toasts[0], /#1/);
+});
+
+function passwordFixture() {
+  const mock = fixture();
+  mock.store.token = "A";
+  const change = Promise.withResolvers();
+  const refresh = Promise.withResolvers();
+  const messages = [];
+  let calls = 0;
+  mock.store.refreshMe = () => refresh.promise;
+  mock.uni.showToast = (opts) => messages.push(opts.title);
+  mock["@/api/auth"] = { changePassword() { calls++; return change.promise; } };
+  const view = page("../index/index", "handleChangePassword,oldPassword,newPassword,showPwdPanel,changingPwd", mock);
+  view.oldPassword.value = "placeholder";
+  view.newPassword.value = "餐".repeat(24);
+  return { mock, change, refresh, view, messages, calls: () => calls };
+}
+
+for (const result of ["success", "error"]) {
+  test("session expiry clears password fields and ignores late " + result, async () => {
+    const { mock, change, view, messages } = passwordFixture();
+    const request = view.handleChangePassword();
+    mock.store.clearSession();
+    assert.equal(view.oldPassword.value, "");
+    assert.equal(view.newPassword.value, "");
+    mock.store.token = "B";
+    view.oldPassword.value = "new session";
+    view.newPassword.value = "new input";
+    view.showPwdPanel.value = true;
+    if (result === "success") change.resolve();
+    else change.reject(new Error("late"));
+    await request;
+    assert.equal(view.oldPassword.value, "new session");
+    assert.equal(view.newPassword.value, "new input");
+    assert.equal(view.showPwdPanel.value, true);
+    assert.deepEqual(messages, []);
+  });
+}
+
+test("password byte limit, single submit and refresh failure", async () => {
+  const { view, calls, change, refresh, messages } = passwordFixture();
+  view.newPassword.value += "a";
+  await view.handleChangePassword();
+  assert.equal(calls(), 0);
+  view.newPassword.value = "🍚".repeat(18);
+  const request = view.handleChangePassword();
+  await view.handleChangePassword();
+  assert.equal(calls(), 1);
+  change.resolve();
+  await tick();
+  refresh.reject(new Error("offline"));
+  await request;
+  assert.match(messages.at(-1), /密码已更新，资料刷新失败/);
+  assert.equal(view.changingPwd.value, false);
+});
+
+test("switch during profile refresh ignores stale completion", async () => {
+  const { mock, view, change, refresh, messages } = passwordFixture();
+  const request = view.handleChangePassword();
+  change.resolve();
+  await tick();
+  mock.store.token = "B";
+  refresh.resolve();
+  await request;
+  assert.deepEqual(messages, []);
+});
