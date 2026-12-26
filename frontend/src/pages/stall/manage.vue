@@ -35,7 +35,7 @@
 
       <template v-if="stallId">
         <text class="fv-section-title">档口菜品</text>
-        <text v-if="!dishes.length && !busy" class="fv-muted">暂无档口菜品</text>
+        <text v-if="!dishes.length && !busy && !error" class="fv-muted">暂无档口菜品</text>
         <button v-if="isAdmin" class="fv-primary" :disabled="busy" @click="showAddDish = !showAddDish">
           {{ showAddDish ? "收起上架表单" : "上架新菜品" }}
         </button>
@@ -43,10 +43,13 @@
           <text class="fv-label">菜名</text>
           <input v-model="newDish.name" class="fv-field" maxlength="64" placeholder="菜名" @input="clearArchives" />
           <button class="fv-action" :disabled="busy" @click="lookUpArchives">查找已有菜品档案</button>
-          <text v-if="archiveLookupDone && !archiveOptions.length" class="fv-muted">未找到相近档案，可新建。</text>
+          <text v-if="archivePage && !archiveOptions.length" class="fv-muted">未找到相近档案，可新建。</text>
           <button v-for="archive in archiveOptions" :key="archive.id" class="fv-action" :disabled="busy"
             @click="chosenArchive = archive.id">
             {{ chosenArchive === archive.id ? "已选 · " : "" }}{{ archive.dishName }} · {{ archive.category }}
+          </button>
+          <button v-if="archiveHasMore" class="fv-action" :disabled="busy" @click="loadArchives(archivePage + 1)">
+            加载更多档案
           </button>
           <button v-if="chosenArchive" class="fv-action" :disabled="busy" @click="chosenArchive = undefined">
             改为新建档案
@@ -140,7 +143,9 @@ const stallForm = reactive<StallForm & { status: Stall["status"] }>({
 const showAddDish = ref(false);
 const newDish = reactive({ name: "", category: "", description: "", price: "" });
 const archiveOptions = ref<DishArchive[]>([]);
-const archiveLookupDone = ref(false);
+const archivePage = ref(0);
+const archiveHasMore = ref(false);
+let archiveSearchVersion = 0;
 const chosenArchive = ref<number>();
 const editingDishId = ref<number>();
 const editPrice = ref("");
@@ -154,13 +159,8 @@ const endTime = ref("");
 
 watch(() => auth.token, () => {
   stalls.value = [];
-  dishes.value = [];
-  showStallForm.value = false;
-  showAddDish.value = false;
-  editingDishId.value = undefined;
-  Object.assign(newDish, { name: "", category: "", description: "", price: "" });
-  clearArchives();
   stallIndex.value = 0;
+  resetStallWorkspace();
   void loadWorkspace();
 }, { immediate: true });
 
@@ -187,11 +187,11 @@ async function run(task: (token: string) => Promise<void>) {
 }
 
 async function refreshDishes(id: number | null | undefined, token: string) {
-  if (token !== auth.token) {
+  if (token !== auth.token || id !== stallId.value) {
     return;
   }
   const data = id ? await listManagedDishes(id) : [];
-  if (token === auth.token) {
+  if (token === auth.token && id === stallId.value) {
     dishes.value = data;
   }
 }
@@ -200,9 +200,36 @@ async function refreshStalls(preferred: number | undefined, token: string) {
   const canteenId = account.value?.boundCanteenId;
   const data = canteenId ? await listManagedStalls(canteenId) : [];
   if (token === auth.token) {
-    stalls.value = data;
-    stallIndex.value = Math.max(data.findIndex((stall) => stall.id === preferred), 0);
+    selectStall(data, preferred);
   }
+}
+
+function selectStall(data: Stall[], preferred: number | undefined) {
+  const index = Math.max(data.findIndex((stall) => stall.id === preferred), 0);
+  if (data[index]?.id !== activeStall.value?.id) {
+    resetStallWorkspace();
+  }
+  stalls.value = data;
+  stallIndex.value = index;
+}
+
+function resetStallWorkspace() {
+  dishes.value = [];
+  showStallForm.value = false;
+  editingDishId.value = undefined;
+  editPrice.value = "";
+  supplyIndex.value = 0;
+  startDate.value = "";
+  startTime.value = "";
+  endDate.value = "";
+  endTime.value = "";
+  resetNewDish();
+}
+
+function resetNewDish() {
+  showAddDish.value = false;
+  Object.assign(newDish, { name: "", category: "", description: "", price: "" });
+  clearArchives();
 }
 
 function loadWorkspace() {
@@ -220,12 +247,12 @@ function chooseStall(event: { detail: { value: unknown } }) {
   if (busy.value) {
     return;
   }
-  stallIndex.value = Number(event.detail.value);
-  dishes.value = [];
-  showStallForm.value = false;
-  showAddDish.value = false;
-  editingDishId.value = undefined;
-  void run((token) => refreshDishes(stallId.value, token));
+  const selected = stalls.value[Number(event.detail.value)];
+  if (!selected || selected.id === stallId.value) {
+    return;
+  }
+  selectStall(stalls.value, selected.id);
+  void run((token) => refreshDishes(selected.id, token));
 }
 
 function editStall(existing: boolean) {
@@ -257,29 +284,45 @@ function saveStall() {
       });
     if (token === auth.token) {
       showStallForm.value = false;
-      await refreshStalls(saved.id, token);
-      await refreshDishes(stallId.value, token);
+      const updated = current
+        ? stalls.value.map((stall) => stall.id === saved.id ? saved : stall)
+        : [...stalls.value, saved];
+      selectStall(updated, saved.id);
+      await refreshDishes(saved.id, token);
     }
   });
 }
 
 function clearArchives() {
+  archiveSearchVersion += 1;
   chosenArchive.value = undefined;
-  archiveLookupDone.value = false;
+  archivePage.value = 0;
+  archiveHasMore.value = false;
   archiveOptions.value = [];
 }
 
 function lookUpArchives() {
+  if (busy.value) {
+    return;
+  }
+  clearArchives();
+  loadArchives(1);
+}
+
+function loadArchives(page: number) {
   const keyword = newDish.name.trim();
   if (!keyword) {
     uni.showToast({ title: "请先输入菜名", icon: "none" });
     return;
   }
+  const version = archiveSearchVersion;
   void run(async (token) => {
-    const results = await findArchives(keyword);
-    if (token === auth.token && newDish.name.trim() === keyword) {
-      archiveOptions.value = results.records;
-      archiveLookupDone.value = true;
+    const results = await findArchives(keyword, page);
+    if (token === auth.token && version === archiveSearchVersion) {
+      const existing = new Set(archiveOptions.value.map((archive) => archive.id));
+      archiveOptions.value = [...archiveOptions.value, ...results.records.filter((archive) => !existing.has(archive.id))];
+      archivePage.value = results.page;
+      archiveHasMore.value = results.page * results.size < results.total;
     }
   });
 }
@@ -297,9 +340,7 @@ function saveDish() {
   void run(async (token) => {
     await createDish(id, { ...archive, priceCents });
     if (token === auth.token) {
-      showAddDish.value = false;
-      Object.assign(newDish, { name: "", category: "", description: "", price: "" });
-      clearArchives();
+      resetNewDish();
       await refreshDishes(id, token);
     }
   });

@@ -180,7 +180,7 @@
 | `GET` | `/api/stall-dishes/{id}` | 查看档口菜品详情（含档口价、供应态、五维均分、想尝票数与公开评价摘要；已下架即使通过旧链接访问也返回 `404`，见 `UC-102` 备选流 1a） | `VISITOR`（全部） | Path: `id` | `404`, `2003` |
 | `GET` | `/api/dishes/{archiveId}/compare` | 跨档口对比同一菜品档案的价格、均分与供应态（**P1 `FR-103`**） | `VISITOR`（全部） | Path: `archiveId` | `2003` |
 | `GET` | `/api/staff/stalls/{id}/dishes` | 在授权档口内列出可维护菜品（含已下架） | `STALL_STAFF`、`CANTEEN_ADMIN` | Path: `id`（档口 ID） | `403`, `1006`, `2002` |
-| `GET` | `/api/admin/dish-archives` | 上架前按菜名查询已有档案（含尚无在架档口的有效档案） | `CANTEEN_ADMIN` | Query: `keyword`, `page`, `size` | `400`, `403` |
+| `GET` | `/api/admin/dish-archives` | 上架前分页查询有效档案（含尚无在架档口的档案），菜名完全匹配项优先 | `CANTEEN_ADMIN` | Query: `keyword`, `page`, `size` | `400`, `403` |
 | `POST` | `/api/admin/stalls/{stallId}/dishes` | 食堂管理员为本食堂档口上架新菜品（绑定或新建 `dish_archive`） | `CANTEEN_ADMIN` | `{ "dishArchiveId", "dishName", "category", "priceCents", "description" }` | `403`, `1006`, `2004` |
 | `POST` / `PATCH` | `/api/admin/stall-dishes/{id}/listing` | 食堂管理员上下架本食堂档口菜品 | `CANTEEN_ADMIN` | `{ "listingStatus": "OFF_SHELF" }` | `403`, `1006`, `2003` |
 | `POST` / `PATCH` | `/api/staff/stall-dishes/{id}/supply` | 档口员工/食堂管理员更新供应状态（在售/售罄/常规限时） | `STALL_STAFF`、`CANTEEN_ADMIN` | `{ "supplyStatus": "REGULAR_LIMITED", "limitedStartAt", "limitedEndAt" }` | `403`, `1006`, `2005` |

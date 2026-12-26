@@ -11,9 +11,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -21,14 +23,23 @@ import static org.mockito.Mockito.when;
 
 class ShopServiceTest {
 
+    private static final MybatisConfiguration MAPPERS = new MybatisConfiguration();
+
     @BeforeAll
     static void loadMapperMetadata() throws IOException {
-        var configuration = new MybatisConfiguration();
-        configuration.addMapper(StallMapper.class);
+        MAPPERS.addMapper(StallMapper.class);
         String path = "mapper/CanteenMapper.xml";
         try (var xml = ShopServiceTest.class.getClassLoader().getResourceAsStream(path)) {
-            new MybatisXMLMapperBuilder(xml, configuration, path, configuration.getSqlFragments()).parse();
+            new MybatisXMLMapperBuilder(xml, MAPPERS, path, MAPPERS.getSqlFragments()).parse();
         }
+    }
+
+    @Test
+    void priceBandsGroupByBothSelectedBounds() {
+        var statement = MAPPERS.getMappedStatement(CanteenMapper.class.getName() + ".countByPriceBand");
+        var sql = statement.getBoundSql(Map.of("canteenId", 3L)).getSql().replaceAll("\\s+", " ");
+
+        assertTrue(sql.contains("GROUP BY min_price_cents, max_price_cents ORDER BY min_price_cents"));
     }
 
     @Test

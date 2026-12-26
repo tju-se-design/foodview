@@ -2,6 +2,7 @@ package com.foodview.dish.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisXMLMapperBuilder;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.foodview.account.security.DataScopeChecker;
 import com.foodview.common.api.ErrorCode;
 import com.foodview.common.exception.BizException;
@@ -12,6 +13,7 @@ import com.foodview.dish.entity.StallDishEntity;
 import com.foodview.dish.mapper.DishArchiveMapper;
 import com.foodview.dish.mapper.PriceHistoryMapper;
 import com.foodview.dish.mapper.StallDishMapper;
+import com.foodview.dish.vo.DishVO;
 import com.foodview.shop.service.ShopService;
 import com.foodview.shop.vo.ShopVO;
 import org.junit.jupiter.api.BeforeAll;
@@ -22,12 +24,14 @@ import org.springframework.dao.DuplicateKeyException;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -49,9 +53,10 @@ class DishServiceTest {
 
     @BeforeAll
     static void loadMapperMetadata() throws IOException {
-        String path = "mapper/StallDishMapper.xml";
-        try (var xml = DishServiceTest.class.getClassLoader().getResourceAsStream(path)) {
-            new MybatisXMLMapperBuilder(xml, MAPPERS, path, MAPPERS.getSqlFragments()).parse();
+        for (String path : List.of("mapper/StallDishMapper.xml", "mapper/DishArchiveMapper.xml")) {
+            try (var xml = DishServiceTest.class.getClassLoader().getResourceAsStream(path)) {
+                new MybatisXMLMapperBuilder(xml, MAPPERS, path, MAPPERS.getSqlFragments()).parse();
+            }
         }
     }
 
@@ -63,6 +68,35 @@ class DishServiceTest {
 
         assertTrue(sql.contains("AND sd.price_cents >= ? AND sd.price_cents <= ?"));
         assertTrue(sql.contains("CASE WHEN sd.supply_status = 'SOLD_OUT' THEN 1 ELSE 0 END, sd.price_cents ASC,"));
+    }
+
+    @Test
+    void archiveSearchRanksExactMatchesBeforeNameAndId() {
+        var statement = MAPPERS.getMappedStatement(DishArchiveMapper.class.getName() + ".findActiveByName");
+        var sql = statement.getBoundSql(Map.of("keyword", "盖饭")).getSql().replaceAll("\\s+", " ");
+
+        assertTrue(sql.contains("WHERE status = 'ACTIVE' AND LOCATE(?, dish_name) > 0"));
+        assertTrue(sql.contains("ORDER BY CASE WHEN dish_name = ? THEN 0 ELSE 1 END, dish_name, id"));
+    }
+
+    @Test
+    void archiveSearchReturnsTheRequestedPageAndTotal() {
+        var archive = new DishVO.Archive(42L, "咖喱盖饭", "米饭");
+        when(archives.findActiveByName(any(), eq("盖饭"))).thenAnswer(invocation -> {
+            Page<?> page = invocation.getArgument(0);
+            assertEquals(2, page.getCurrent());
+            assertEquals(20, page.getSize());
+            page.setTotal(21);
+            return List.of(archive);
+        });
+
+        var result = service.findArchives(5L, "session", " 盖饭 ", 2, 20);
+
+        verify(dataScope).requireActiveSession(5L, "session");
+        assertEquals(List.of(archive), result.records());
+        assertEquals(21, result.total());
+        assertEquals(2, result.page());
+        assertEquals(20, result.size());
     }
 
     @Test

@@ -80,8 +80,8 @@ export function listManagedDishes(stallId: number) {
   return request<Dish[]>(`/staff/stalls/${stallId}/dishes`);
 }
 
-export function findArchives(keyword: string) {
-  return request<PageResult<DishArchive>>("/admin/dish-archives", { data: { keyword } });
+export function findArchives(keyword: string, page: number) {
+  return request<PageResult<DishArchive>>("/admin/dish-archives", { data: { keyword, page } });
 }
 
 export function createDish(

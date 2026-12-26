@@ -33,7 +33,7 @@
         SELECT (sd.price_cents DIV 500) * 500 AS min_price_cents, (sd.price_cents DIV 500) * 500 + 499 AS max_price_cents, COUNT(*) AS count
         <include refid="publicDishes"/>
         AND s.canteen_id = #{canteenId}
-        GROUP BY sd.price_cents DIV 500
+        GROUP BY min_price_cents, max_price_cents
         ORDER BY min_price_cents
     </select>
 

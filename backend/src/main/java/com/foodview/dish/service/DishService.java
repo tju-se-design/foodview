@@ -72,14 +72,9 @@ public class DishService {
 
     public PageResult<DishVO.Archive> findArchives(Long operatorId, String jti, String keyword, long page, long size) {
         dataScope.requireActiveSession(operatorId, jti);
-        var result = archives.selectPage(new Page<>(page, size), Wrappers.<DishArchiveEntity>lambdaQuery()
-                .eq(DishArchiveEntity::getStatus, "ACTIVE")
-                .apply("LOCATE({0}, dish_name) > 0", keyword.strip())
-                .orderByAsc(DishArchiveEntity::getDishName, DishArchiveEntity::getId));
-        var records = result.getRecords().stream()
-                .map(archive -> new DishVO.Archive(archive.getId(), archive.getDishName(), archive.getCategory()))
-                .toList();
-        return new PageResult<>(records, result.getTotal(), page, size);
+        var request = new Page<DishVO.Archive>(page, size);
+        var records = archives.findActiveByName(request, keyword.strip());
+        return new PageResult<>(records, request.getTotal(), page, size);
     }
 
     @Transactional
