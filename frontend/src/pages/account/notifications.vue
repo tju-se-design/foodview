@@ -62,12 +62,13 @@ const total = ref(0);
 const currentPage = ref(1);
 const records = ref<NotificationItem[]>([]);
 const readingIds = new Set<number>();
-let loadedToken = "";
+const confirmedReadIds = new Set<number>();
+let activeToken = authStore.token;
 let activeLoadSeq = 0;
 
 const hasMore = computed(() => records.value.length < total.value);
 
-function resetState() {
+function resetState(nextToken = "") {
   activeLoadSeq += 1;
   loading.value = false;
   records.value = [];
@@ -75,42 +76,58 @@ function resetState() {
   total.value = 0;
   currentPage.value = 1;
   readingIds.clear();
-  loadedToken = "";
+  confirmedReadIds.clear();
+  activeToken = nextToken;
 }
 
-// 身份退出或切换账号时立即清空上一账号的列表、未读数、分页与标读锁，杜绝跨账号残留
+// 统一同步当前页面归属账号：区分“正在加载/已绑定账号”，避免同一事件循环内 onShow 与 watch 重复重置
+function syncSession(nextToken: string) {
+  if (nextToken !== activeToken) {
+    resetState(nextToken);
+  }
+}
+
+// 身份退出或切换账号时立即清空上一账号的列表、未读数、分页与标读状态，杜绝跨账号残留
 watch(
   () => authStore.token,
   (nextToken) => {
-    if (nextToken !== loadedToken) {
-      resetState();
-    }
+    syncSession(nextToken);
   },
 );
 
 async function loadPage(page: number, append: boolean) {
   const requestToken = authStore.token;
   if (!authStore.isLoggedIn || !requestToken) {
-    resetState();
+    resetState("");
     return;
   }
-  if (!append && requestToken !== loadedToken) {
-    resetState();
-  }
+  syncSession(requestToken);
   const loadSeq = ++activeLoadSeq;
   loading.value = true;
   try {
     const res = await getNotifications({ page, size: PAGE_SIZE });
-    if (authStore.token !== requestToken || loadSeq !== activeLoadSeq) {
+    if (authStore.token !== requestToken || activeToken !== requestToken || loadSeq !== activeLoadSeq) {
       return;
     }
-    loadedToken = requestToken;
-    records.value = append ? [...records.value, ...res.records] : res.records;
+    let staleUnreadAdjust = 0;
+    const normalized = res.records.map((record) => {
+      if (!record.isRead && confirmedReadIds.has(record.id)) {
+        staleUnreadAdjust += 1;
+        return { ...record, isRead: true };
+      }
+      return record;
+    });
+    if (append) {
+      const existingIds = new Set(records.value.map((record) => record.id));
+      records.value = [...records.value, ...normalized.filter((record) => !existingIds.has(record.id))];
+    } else {
+      records.value = normalized;
+    }
     total.value = res.total;
     currentPage.value = res.page;
-    unreadCount.value = res.unreadCount;
+    unreadCount.value = Math.max(0, res.unreadCount - staleUnreadAdjust);
   } catch (err) {
-    if (authStore.token === requestToken && loadSeq === activeLoadSeq) {
+    if (authStore.token === requestToken && activeToken === requestToken && loadSeq === activeLoadSeq) {
       uni.showToast({ title: (err as Error).message || "加载通知失败", icon: "none" });
     }
   } finally {
@@ -128,24 +145,46 @@ async function loadMore() {
 }
 
 async function handleRead(item: NotificationItem) {
-  if (item.isRead || readingIds.has(item.id)) {
+  if (item.isRead || readingIds.has(item.id) || confirmedReadIds.has(item.id)) {
     return;
   }
   const requestToken = authStore.token;
+  if (!requestToken) {
+    return;
+  }
+  syncSession(requestToken);
   readingIds.add(item.id);
   try {
     await markNotificationRead(item.id);
-    if (authStore.token !== requestToken || item.isRead) {
+    if (authStore.token !== requestToken || activeToken !== requestToken) {
       return;
     }
-    item.isRead = true;
-    unreadCount.value = Math.max(0, unreadCount.value - 1);
+    const alreadyConfirmed = confirmedReadIds.has(item.id);
+    confirmedReadIds.add(item.id);
+    // 始终按 ID 查找当前列表中的最新对象，避免列表先返回替换对象引用后漏改
+    const target = records.value.find((record) => record.id === item.id);
+    if (target && !target.isRead) {
+      target.isRead = true;
+      if (!alreadyConfirmed) {
+        unreadCount.value = Math.max(0, unreadCount.value - 1);
+      }
+    } else if (!target && !item.isRead && !alreadyConfirmed) {
+      unreadCount.value = Math.max(0, unreadCount.value - 1);
+    }
+    // 若标读完成时存在更早发出的在途列表查询，立即令旧查询失效并按最新服务端状态重拉
+    if (loading.value) {
+      activeLoadSeq += 1;
+      loading.value = false;
+      void loadPage(1, false);
+    }
   } catch (err) {
-    if (authStore.token === requestToken) {
+    if (authStore.token === requestToken && activeToken === requestToken) {
       uni.showToast({ title: (err as Error).message || "操作失败", icon: "none" });
     }
   } finally {
-    readingIds.delete(item.id);
+    if (activeToken === requestToken) {
+      readingIds.delete(item.id);
+    }
   }
 }
 
@@ -154,7 +193,6 @@ function goLogin() {
 }
 
 onShow(() => {
-  readingIds.clear();
   loadPage(1, false);
 });
 </script>

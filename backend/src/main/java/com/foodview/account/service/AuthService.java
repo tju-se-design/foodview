@@ -120,7 +120,7 @@ public class AuthService {
             throw new BizException(ErrorCode.INVALID_CREDENTIALS);
         }
         assertAccountActive(account);
-        return issueAndRecordSession(account, "H5");
+        return issueAndRecordSession(account, "H5", account.getPasswordHash(), dto.password());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -248,13 +248,32 @@ public class AuthService {
     }
 
     private LoginVO issueAndRecordSession(AccountEntity account, String clientType) {
-        // 与 AdminAccountService.updateAccountStatus 共享同一 account(id) 行锁，
-        // 保证并发“登录签发会话”与“停用吊销会话”严格串行，杜绝复启后残留未吊销会话
+        return issueAndRecordSession(account, clientType, null, null);
+    }
+
+    private LoginVO issueAndRecordSession(
+            AccountEntity account,
+            String clientType,
+            String verifiedPasswordHash,
+            String rawPassword
+    ) {
+        // 与 AdminAccountService.updateAccountStatus、changePassword 共享同一 account(id) 行锁，
+        // 保证并发“登录签发会话”“改密”“停用吊销会话”严格串行，杜绝复启后残留未吊销会话或沿用旧密码签发会话
         AccountEntity locked = lockAccountById(account.getId());
         if (locked == null) {
             throw new BizException(ErrorCode.UNAUTHORIZED);
         }
         assertAccountActive(locked);
+        if (verifiedPasswordHash != null) {
+            String latestHash = locked.getPasswordHash();
+            if (latestHash == null) {
+                throw new BizException(ErrorCode.INVALID_CREDENTIALS);
+            }
+            if (!latestHash.equals(verifiedPasswordHash)
+                    && (rawPassword == null || !passwordEncoder.matches(rawPassword, latestHash))) {
+                throw new BizException(ErrorCode.INVALID_CREDENTIALS);
+            }
+        }
 
         AccountRole role = AccountRole.valueOf(locked.getRole());
         JwtService.IssuedToken issued = jwtService.issueToken(locked.getId(), role);

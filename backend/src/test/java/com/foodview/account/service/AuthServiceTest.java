@@ -201,7 +201,46 @@ class AuthServiceTest {
         assertEquals(ErrorCode.ACCOUNT_DISABLED,
                 assertThrows(BizException.class,
                         () -> authService.internalLogin(new InternalLoginDTO("canteen1_admin", "InitPass#2026"))).getErrorCode());
+        // 并发改密：初次校验旧密码通过，取得行锁时密码摘要已被改为新密码 -> 复核失败返回 401/1002 且不签发会话
+        AccountEntity changedPwdLocked = new AccountEntity();
+        changedPwdLocked.setId(20L);
+        changedPwdLocked.setAccountType(AccountType.INTERNAL.name());
+        changedPwdLocked.setRole(AccountRole.CANTEEN_ADMIN.name());
+        changedPwdLocked.setUsername("canteen1_admin");
+        changedPwdLocked.setPasswordHash(passwordEncoder.encode("NewPass#2027"));
+        changedPwdLocked.setStatus(AccountStatus.ACTIVE.name());
+        when(accountMapper.selectOne(any())).thenReturn(activeSnapshot, changedPwdLocked);
+        assertEquals(ErrorCode.INVALID_CREDENTIALS,
+                assertThrows(BizException.class,
+                        () -> authService.internalLogin(new InternalLoginDTO("canteen1_admin", "InitPass#2026"))).getErrorCode());
+
+        // 并发摘要被置空同样拒绝签发
+        AccountEntity clearedPwdLocked = new AccountEntity();
+        clearedPwdLocked.setId(20L);
+        clearedPwdLocked.setAccountType(AccountType.INTERNAL.name());
+        clearedPwdLocked.setRole(AccountRole.CANTEEN_ADMIN.name());
+        clearedPwdLocked.setUsername("canteen1_admin");
+        clearedPwdLocked.setPasswordHash(null);
+        clearedPwdLocked.setStatus(AccountStatus.ACTIVE.name());
+        when(accountMapper.selectOne(any())).thenReturn(activeSnapshot, clearedPwdLocked);
+        assertEquals(ErrorCode.INVALID_CREDENTIALS,
+                assertThrows(BizException.class,
+                        () -> authService.internalLogin(new InternalLoginDTO("canteen1_admin", "InitPass#2026"))).getErrorCode());
+
         verify(userSessionMapper, never()).insert(any(UserSessionEntity.class));
+
+        // 锁内摘要刷新为同明文的新盐值哈希 -> 复核通过并签发会话
+        AccountEntity rehashedSamePwdLocked = new AccountEntity();
+        rehashedSamePwdLocked.setId(20L);
+        rehashedSamePwdLocked.setAccountType(AccountType.INTERNAL.name());
+        rehashedSamePwdLocked.setRole(AccountRole.CANTEEN_ADMIN.name());
+        rehashedSamePwdLocked.setUsername("canteen1_admin");
+        rehashedSamePwdLocked.setPasswordHash(passwordEncoder.encode("InitPass#2026"));
+        rehashedSamePwdLocked.setStatus(AccountStatus.ACTIVE.name());
+        when(accountMapper.selectOne(any())).thenReturn(activeSnapshot, rehashedSamePwdLocked);
+        stubIssueToken(20L, AccountRole.CANTEEN_ADMIN, "jwt-admin-rehash");
+        assertEquals("jwt-admin-rehash",
+                authService.internalLogin(new InternalLoginDTO("canteen1_admin", "InitPass#2026")).token());
 
         // 正常登录
         when(accountMapper.selectOne(any())).thenReturn(activeSnapshot, activeSnapshot);
