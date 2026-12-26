@@ -69,7 +69,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: backend-jacoco-integration-report
-          path: backend/target/site/jacoco
+          path: backend/target/site/jacoco-it
           if-no-files-found: error
 
   frontend:
