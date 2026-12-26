@@ -1,0 +1,159 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const ts = require("typescript");
+const vue = require("vue");
+
+// 运行页面原始 setup，替换小程序运行时和网络边界，保留 Vue 的异步 watch 调度。
+function page(name, expose, mocks) {
+  const file = require.resolve("../src/pages/account/" + name + ".vue");
+  const script = fs.readFileSync(file, "utf8").split('<script setup lang="ts">')[1].split("</script>")[0];
+  const source = script.replaceAll("import.meta.env.DEV", "false") + "\nexport { " + expose + " };";
+  const js = ts.transpile(source, { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS });
+  const exports = {};
+  const deps = { vue, ...mocks };
+  new Function("require", "exports", "uni", js)((key) => deps[key], exports, mocks.uni);
+  return exports;
+}
+
+function fixture() {
+  const store = vue.reactive({
+    token: "",
+    get isLoggedIn() { return Boolean(this.token); },
+    clearSession() { this.token = ""; },
+    setSession(result) { this.token = result.token; },
+  });
+  const mock = {
+    store,
+    "@/stores/auth": { useAuthStore: () => store },
+    "@dcloudio/uni-app": {
+      onShow(fn) { mock.show = fn; },
+      onUnload(fn) { mock.leave = fn; },
+      onHide(fn) { mock.hide = fn; },
+    },
+    uni: {
+      login(opts) { mock.wechat = opts; },
+      showToast() {},
+      navigateBack() {},
+      reLaunch() {},
+      showModal(opts) { mock.modal = opts; },
+    },
+  };
+  return mock;
+}
+
+function loginPage() {
+  const mocks = fixture();
+  const pending = Promise.withResolvers();
+  mocks["@/api/auth"] = { internalLogin: () => pending.promise };
+  const login = page("login", "username,password,handleInternalLogin,handleWechatLogin,continueAsVisitor", mocks);
+  login.username.value = "test-user";
+  login.password.value = "test-only";
+  return { mocks, login, pending };
+}
+
+for (const action of ["visitor", "unload"]) {
+  test("ignore late login after " + action, async () => {
+    const { mocks, login, pending } = loginPage();
+    const request = login.handleInternalLogin();
+    if (action === "visitor") login.continueAsVisitor();
+    else mocks.leave();
+    pending.resolve({ token: "old" });
+    await request;
+    assert.equal(mocks.store.token, "");
+  });
+}
+
+test("late WeChat failure cannot clear a successful internal login", async () => {
+  const { mocks, login, pending } = loginPage();
+  login.handleWechatLogin();
+  const request = login.handleInternalLogin();
+  pending.resolve({ token: "new" });
+  await request;
+  mocks.wechat.fail();
+  assert.equal(mocks.store.token, "new");
+});
+
+test("WeChat refusal leaves the visitor signed out", () => {
+  const { mocks, login } = loginPage();
+  login.handleWechatLogin();
+  mocks.wechat.fail();
+  assert.equal(mocks.store.token, "");
+});
+
+function notifications() {
+  const mocks = fixture();
+  const requests = [];
+  mocks["@/api/notification"] = {
+    getNotifications() {
+      const request = Promise.withResolvers();
+      requests.push(request);
+      return request.promise;
+    },
+    markNotificationRead: async () => {},
+  };
+  const view = page("notifications", "records,unreadCount,handleRead,loadMore", mocks);
+  mocks.store.token = "A";
+  mocks.show();
+  return { view, mocks, requests };
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+test("same-tick account switch, stale refresh and late reads stay isolated", async () => {
+  const { view, mocks, requests } = notifications();
+  const row = { records: [{ id: 4, isRead: false }], page: 1, total: 1, unreadCount: 1 };
+  requests.shift().resolve(row);
+  await tick();
+  assert.equal(view.records.value.length, 1);
+  mocks.show();
+  const stale = requests.shift();
+  const read = view.handleRead(view.records.value[0]);
+  await tick();
+  requests.shift().resolve({ ...row, records: [{ id: 4, isRead: true }], unreadCount: 0 });
+  await read;
+  stale.resolve({ ...row, records: [{ id: 4, isRead: false }] });
+  await tick();
+  assert.equal(view.records.value[0].isRead, true);
+  assert.equal(view.unreadCount.value, 0);
+  mocks.store.token = "B";
+  mocks.show();
+  requests.shift().resolve({ ...row, records: [{ id: 5, isRead: false }] });
+  await tick();
+  assert.deepEqual(view.records.value.map((item) => item.id), [5]);
+  const pending = view.handleRead(view.records.value[0]);
+  await tick();
+  mocks.store.token = "C";
+  requests.shift().resolve({ unreadCount: 8 });
+  await pending;
+  assert.equal(view.unreadCount.value, 0);
+  assert.equal(view.records.value.length, 0);
+});
+
+test("another device already marked an item read before page two", async () => {
+  const { view, requests } = notifications();
+  const records = Array.from({ length: 20 }, (_, i) => ({ id: i, isRead: false }));
+  requests.shift().resolve({ records, page: 1, total: 21, unreadCount: 21 });
+  await tick();
+  const more = view.loadMore();
+  requests.shift().resolve({ records: [{ id: 20, isRead: false }], page: 2, total: 21, unreadCount: 20 });
+  await more;
+  const read = view.handleRead(view.records.value[0]);
+  await tick();
+  requests.shift().resolve({ unreadCount: 20 });
+  await read;
+  assert.equal(view.unreadCount.value, 20);
+  assert.equal(view.records.value.length, 21);
+});
+
+test("generated credential is displayed once and excluded from account state", async () => {
+  const mocks = fixture();
+  mocks.store.token = "operator";
+  mocks["@/api/adminAccount"] = {
+    createInternalAccount: async () => ({ id: 3, username: "demo", initialPassword: "one-time" }),
+  };
+  const view = page("admin-accounts", "roleIndex,handleCreate,lastCreated", mocks);
+  view.roleIndex.value = 2;
+  await view.handleCreate();
+  assert.match(mocks.modal.content, /one-time/);
+  assert.equal("initialPassword" in view.lastCreated.value, false);
+});

@@ -48,6 +48,7 @@ public class NotificationService {
         notificationMapper.insert(entity);
     }
 
+    @Transactional(readOnly = true)
     public NotificationPageVO listMyNotifications(Long accountId, String jti, Boolean isRead, long page, long size) {
         dataScopeChecker.requireActiveSession(accountId, jti);
         long safePage = Math.max(1L, page);

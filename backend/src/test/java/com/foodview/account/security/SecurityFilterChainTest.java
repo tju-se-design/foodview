@@ -8,6 +8,7 @@ import com.foodview.account.service.AdminAccountService;
 import com.foodview.account.service.AuthService;
 import com.foodview.account.service.NotificationService;
 import com.foodview.account.vo.AccountVO;
+import com.foodview.account.vo.CreatedAccountVO;
 import com.foodview.common.api.ErrorCode;
 import com.foodview.common.exception.BizException;
 import com.foodview.common.exception.GlobalExceptionHandler;
@@ -104,22 +105,23 @@ class SecurityFilterChainTest {
         mockMvc.perform(post("/admin/accounts")
                         .header("Authorization", "Bearer " + studentToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"stall_u1\",\"initPassword\":\"Pass#1234\",\"role\":\"STALL_STAFF\",\"nickname\":\"窗口1\",\"boundCanteenId\":1,\"boundStallId\":1}"))
+                        .content("{\"username\":\"stall_u1\",\"role\":\"STALL_STAFF\",\"nickname\":\"窗口1\",\"boundCanteenId\":1,\"boundStallId\":1}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value(403));
 
         // 运营角色携带有效 JWT 调用创建账号接口 -> 放行通过
         String operatorToken = jwtService.issueToken(1L, AccountRole.OPERATOR).token();
         when(adminAccountService.createInternalAccount(eq(1L), any(), any())).thenReturn(
-                new AccountVO(55L, "INTERNAL", "STALL_STAFF", "stall_u1", "窗口1", true, 1L, 1L, "ACTIVE")
+                new CreatedAccountVO(new AccountVO(55L, "INTERNAL", "STALL_STAFF", "stall_u1", "窗口1", true, 1L, 1L, "ACTIVE"), "temporary")
         );
         mockMvc.perform(post("/admin/accounts")
                         .header("Authorization", "Bearer " + operatorToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"stall_u1\",\"initPassword\":\"Pass#1234\",\"role\":\"STALL_STAFF\",\"nickname\":\"窗口1\",\"boundCanteenId\":1,\"boundStallId\":1}"))
+                        .content("{\"username\":\"stall_u1\",\"role\":\"STALL_STAFF\",\"nickname\":\"窗口1\",\"boundCanteenId\":1,\"boundStallId\":1}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(0))
-                .andExpect(jsonPath("$.data.id").value(55));
+                .andExpect(jsonPath("$.data.id").value(55))
+                .andExpect(jsonPath("$.data.initialPassword").value("temporary"));
 
         // 账号启停同时支持 POST（微信小程序主调）与 PATCH（兼容保留），且非运营角色均在过滤层返 403
         when(adminAccountService.updateAccountStatus(eq(1L), any(), eq(55L), any())).thenReturn(

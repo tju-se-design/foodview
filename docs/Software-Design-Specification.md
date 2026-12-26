@@ -23,7 +23,7 @@
 为避免文档与代码仓库脱节，本规约严格区分**当前已落地骨架**与**概要设计目标态**：
 
 - **已落地骨架（`main` 基线）**：Spring Boot 4.1.2 后端工程（含 `ApiResponse`、`ErrorCode`、`BizException`、`GlobalExceptionHandler`、`PingController` 与 `MockMvc` 单元测试）、uni-app 前端双端工程（含 `src/request/index.ts`、`src/api/ping.ts`、Vite `/api` 代理）、Docker Compose MySQL 8.4 配置及 GitHub Actions 双端 CI 流水线。
-- **待实现设计态（按 `docs/PLAN.md` 五人分工推进）**：Spring Security + JWT 鉴权链路、`V2__account.sql ~ V6__analytics.sql` Flyway 建表与索引脚本、五大业务域代码与前端页面。
+- **账号与公共层**已随 #24 合入主线，包含账号、通知、Spring Security + JWT 和 V2。V3～V6 迁移、P2～P5 的业务功能及跨域联调待推进。
 - **演进扩展位（Phase 2 按阈值接入）**：RabbitMQ、Redis、对象存储（OSS）与 `springdoc-openapi`；当前 `backend/pom.xml` 中均未引入，本文明确其接入时机与边界。
 
 ---
@@ -40,14 +40,14 @@
 
 | 层次 | 选型方案 | 版本 / 形态 | 现状 | 选型依据与关键约束 |
 | --- | --- | --- | --- | --- |
-| **多端前端框架** | uni-app（Vue 3 + Vite + TypeScript） | Vue `3.4.21` / Vite `5.2.8` / TS `4.9.4` / pnpm `12` | 已落地 | 一套代码同时输出 H5（移动端 + PC 宽屏）与微信小程序，契合学生移动端高频评价与食堂/校方管理员 PC 宽屏看板的双重场景；`@dcloudio/*`、`vite`、`typescript`、`vue-tsc` 锁定模板套装，避免单包升级破坏编译。 |
+| **多端前端框架** | uni-app（Vue 3 + Vite + TypeScript） | Vue `3.5.45` / Vite `5.2.8` / TS `4.9.5` / pnpm `12` | 已落地 | 一套代码同时输出 H5（移动端 + PC 宽屏）与微信小程序，契合学生移动端高频评价与食堂/校方管理员 PC 宽屏看板的双重场景；`@dcloudio/*`、`vite`、`typescript`、`vue-tsc` 锁定模板套装，避免单包升级破坏编译。 |
 | **前端状态与样式** | Pinia + 纯 CSS（`rpx` + `@media`） | Pinia `3.0.3` | 已落地 | 轻量维护登录态与角色视图；通过 `rpx` 适配移动端、通过 `@media` 断点适配 PC 管理视图；暂不引入重型 UI 组件库以控制微信小程序主包 `<= 2MB`（`SRS C1`），超限页面放入 `subPackages`。 |
-| **前端网络层** | 自封装 `src/request/index.ts` | 基于 `uni.request` | 已落地（待补鉴权拦截） | 页面严禁直调 `uni.request` 或 DOM API；H5 使用相对路径 `/api` 规避硬编码主机名，小程序通过 `VITE_API_BASE` 指向已备案 HTTPS 域名。 |
+| **前端网络层** | 自封装 `src/request/index.ts` | 基于 `uni.request` | 已落地，含会话拦截 | 页面严禁直调 `uni.request` 或 DOM API；H5 使用相对路径 `/api` 规避硬编码主机名，小程序通过 `VITE_API_BASE` 指向已备案 HTTPS 域名。 |
 | **后端应用框架** | Java + Spring Boot（模块化单体） | JDK `25` / Spring Boot `4.1.2` / Maven `3.10` | 已落地 | 团队熟悉度高、生态完善；Boot 4.1 提供 `spring-boot-starter-webmvc` 与 `spring-boot-starter-flyway`，支持本地声明式事务与低成本单元测试；Maven 为唯一构建工具。 |
-| **认证与授权** | Spring Security + OAuth2 Resource Server（JWT） | `spring-boot-starter-security` + `oauth2-resource-server` | 已定型待编码（`PLAN.md`） | 使用 Spring 官方内置 `NimbusJwtEncoder` 签发与资源服务器验签，避免引入第三方 `jjwt` 维护风险；单 Token 7 天无状态简化前后端续期；数据范围不写进 Token，由 `DataScopeChecker` 实时查库防越权。 |
-| **数据访问与迁移** | MyBatis-Plus + Flyway | MyBatis-Plus `3.5.18` / Flyway | 已落地（迁移脚本待补） | 简单 CRUD 复用 `BaseMapper` 与分页插件，复杂聚合看板 SQL 落盘至 `resources/mapper/*.xml` 便于审查与调优；禁用 `ddl-auto`，所有表结构变更走递增 Flyway 脚本并坚持空库重放校验。 |
+| **认证与授权** | Spring Security + OAuth2 Resource Server（JWT） | `spring-boot-starter-security` + `spring-boot-starter-security-oauth2-resource-server` | 鉴权底座已落地 | 使用 Spring 官方内置 `NimbusJwtEncoder` 签发与资源服务器验签，避免引入第三方 `jjwt` 维护风险；单 Token 7 天无状态简化前后端续期；数据范围不写进 Token，由 `DataScopeChecker` 实时查库防越权。 |
+| **数据访问与迁移** | MyBatis-Plus + Flyway | MyBatis-Plus `3.5.18` / Flyway | 已落地至 V2 | 简单 CRUD 复用 `BaseMapper` 与分页插件，复杂聚合看板 SQL 落盘至 `resources/mapper/*.xml` 便于审查与调优；禁用 `ddl-auto`，所有表结构变更走递增 Flyway 脚本并坚持空库重放校验。 |
 | **关系型数据库** | MySQL（Docker 容器化） | MySQL `8.4`（`utf8mb4_0900_ai_ci`） | 已落地 | 支持高并发事务、复合索引与窗口/聚合查询；单库足以支撑 1 万学生 / 日均 5 万请求 / 峰值 100 QPS 的课程设计量级。 |
-| **外部集成点** | 微信开放平台 `jscode2session` | HTTPS 服务端调用 | 设计定型待对接 | 满足学生免填表微信授权登录（`FR-611`）；服务端使用 `code + appid + secret` 换取 `openid`，失败或用户拒绝时清晰降级为访客只读态（`UC-601` 备选流 2a/2b、`SRS §3.3`）。 |
+| **外部集成点** | 微信开放平台 `jscode2session` | HTTPS 服务端调用 | 客户端已实现，真实微信联调待验 | 满足学生免填表微信授权登录（`FR-611`）；服务端使用 `code + appid + secret` 换取 `openid`，失败或用户拒绝时清晰降级为访客只读态（`UC-601` 备选流 2a/2b、`SRS §3.3`）。 |
 | **异步消息中间件** | **RabbitMQ** | 演进组件（Phase 2） | 未引入（预留演进位） | 一期（100 QPS）采用 `@Scheduled` 扫表 + Spring `ApplicationEventPublisher` 处理 48h/72h 超时、7 天自动关闭与试供到期，避免 5 人团队维护 Broker 集群；待接入微信订阅消息异步推送、需要秒级精准延迟队列（TTL + 死信交换机 DLX）或演进微服务事件解耦时平滑引入。 |
 | **缓存与防刷** | **Redis** | 演进组件（Phase 2） | 未引入（预留演进位） | 一期 1 万学生规模下 MySQL 索引查询可满足 `P95 <= 500ms`；当看板重查询或高频投票出现热点压力时，引入 Redis 缓存菜品档案摘要与看板聚合结果，并提供滑动窗口限流。 |
 | **对象存储** | **阿里云 OSS（S3 兼容抽象）** | 演进组件（P1 `FR-218`） | 未引入（预留演进位） | 一期不将图片落盘至应用容器本地磁盘（防止容器重建丢图且难以多副本扩展）；实现 P1 附图评价时定义 `ObjectStorageService` 接口并接入 OSS 直传或服务端签名 URL。 |
@@ -124,7 +124,7 @@ com.foodview.<domain>
 
 | 表名 | 核心字段与类型 | 主键 / 逻辑外键 / 唯一约束 | 业务约束说明 |
 | --- | --- | --- | --- |
-| `account` | `id`, `account_type`（`STUDENT`/`INTERNAL`）, `role`（`STUDENT`/`STALL_STAFF`/`CANTEEN_ADMIN`/`SCHOOL_ADMIN`/`OPERATOR`）, `wechat_openid`（VARCHAR 64）, `username`（VARCHAR 64）, `password_hash`（VARCHAR 100）, `must_change_password`（TINYINT）, `nickname`（VARCHAR 64）, `bound_canteen_id`（BIGINT）, `bound_stall_id`（BIGINT）, `status`（`ACTIVE`/`DISABLED`）, `created_at`, `updated_at` | PK: `id`<br>UK: `uk_account_openid (wechat_openid)`<br>UK: `uk_account_username (username)`<br>逻辑 FK: `bound_canteen_id -> canteen.id`, `bound_stall_id -> stall.id` | 学生凭 `wechat_openid` 登录且隐藏实名；内部账号仅由平台运营创建，BCrypt 加密存储，首次登录强制改密；档口员工必须绑定 `bound_stall_id`（及所属食堂），食堂管理员必须绑定 `bound_canteen_id`。 |
+| `account` | `id`, `account_type`（`STUDENT`/`INTERNAL`）, `role`（`STUDENT`/`STALL_STAFF`/`CANTEEN_ADMIN`/`SCHOOL_ADMIN`/`OPERATOR`）, `wechat_openid`（VARCHAR 64）, `username`（VARCHAR 64）, `password_hash`（VARCHAR 100）, `must_change_password`（TINYINT）, `nickname`（VARCHAR 64）, `bound_canteen_id`（BIGINT）, `bound_stall_id`（BIGINT）, `status`（`ACTIVE`/`DISABLED`）, `created_at`, `updated_at` | PK: `id`<br>UK: `uk_account_openid (wechat_openid)`<br>UK: `uk_account_username (username)`<br>逻辑 FK: `bound_canteen_id -> canteen.id`, `bound_stall_id -> stall.id` | 学生凭 `wechat_openid` 登录且隐藏实名；内部账号仅由平台运营创建，仅存 BCrypt 摘要，首次登录强制改密；档口员工必须绑定 `bound_stall_id`（及所属食堂），食堂管理员必须绑定 `bound_canteen_id`。 |
 | `user_session` | `id`, `account_id`, `jti`（VARCHAR 64）, `client_type`（`H5`/`MP_WEIXIN`）, `issued_at`, `expired_at`, `revoked_at`, `created_at` | PK: `id`<br>UK: `uk_session_jti (jti)`<br>逻辑 FK: `account_id -> account.id` | 记录 JWT 签发与停用审计；当运营停用内部账号时可按 `account_id` 标记吊销，确保被停用账号即时失效（配合 `DataScopeChecker` 实时校验 `account.status`）。 |
 | `notification` | `id`, `receiver_id`, `ticket_id`（可空）, `biz_type`（`TICKET_REPLIED`/`TICKET_REJECTED`/`TICKET_OVERDUE`/`REPORT_AUDITED`/`PROPOSAL_AUDITED`）, `title`（VARCHAR 120）, `content`（VARCHAR 500）, `is_read`（TINYINT DEFAULT 0）, `created_at` | PK: `id`<br>逻辑 FK: `receiver_id -> account.id`, `ticket_id -> feedback_ticket.id` | 全站统一站内通知表，仅通过 P1 `NotificationService` 写入。 |
 
@@ -217,11 +217,12 @@ com.foodview.<domain>
 1. **认证链路（Spring Security + OAuth2 Resource Server）**：
    - 学生端（微信小程序）：调用 `uni.login()` 获取临时 `code` -> 后端 `POST /api/auth/wechat-login` 调用微信 `jscode2session` 换取 `openid` -> 创建或查询 `account` -> `NimbusJwtEncoder` 签发 7 天无状态 JWT。
    - H5 演示/开发测试登录：严格遵循 `UC-601` 备选流 2c 与 `docs/PLAN.md` 约束——前端仅在 `#ifdef H5` 且开发构建模式下暴露，**生产构建期彻底剔除，不得留作运行时配置开关**；后端仅在开发构建/本地 `dev` profile 下注册对应测试端点，生产打包严禁包含该入口。
-   - 内部账号（档口员工、食堂管理员、校方管理员、平台运营）：由平台运营在后台创建，密码经 `BCryptPasswordEncoder` 加盐哈希；`must_change_password = true` 时仅放行 `GET /api/auth/me` 与 `POST /api/auth/change-password`，其余受保护业务接口返回 `403/1004`（会话吊销 `401` 优先于首登改密拦截），改密成功后置 `false` 放行。
+   - 内部账号（档口员工、食堂管理员、校方管理员、平台运营）：由平台运营发起创建。系统生成随机初始密码，创建成功时仅向该运营展示一次，密码经 `BCryptPasswordEncoder` 加盐哈希；`must_change_password = true` 时仅放行 `GET /api/auth/me` 与 `POST /api/auth/change-password`，其余受保护业务接口返回 `403/1004`（会话吊销 `401` 优先于首登改密拦截），改密成功后置 `false` 放行。
+   - 内部登录通过 `clientType` 记录 H5 或微信小程序来源，仅供审计。运营创建有范围的账号时，`AdminAccountService` 在事务内调用 `ShopScopeService` 校验食堂存在、档口启用且归属相符。V3 缺表时返回 501，不写入账号。当前的测试数据只覆盖约定列，完整 V3 需联调。
    - **JWT 载荷极简原则**：仅携带 `sub`（`accountId`）、`role`、`jti`、`iat` 与 `exp` 五项声明，**严禁将 `openid`、`bound_canteen_id`、`bound_stall_id` 或账号启用状态写入 Token**。
 2. **双层授权防越权**：
    - 第一层（角色粗粒度）：Controller 方法标注 `@PreAuthorize("hasAnyRole(...)")`；公开只读接口（访客可看内容）在 `SecurityFilterChain` 显式 `permitAll()`，其余写操作默认 `authenticated()`。
-   - 第二层（数据范围细粒度）：所有涉及本档口或本食堂的写/查接口在 Service 入口调用 P1 `DataScopeChecker.assertStallAccess(accountId, stallId)` 或 `assertCanteenAccess(accountId, canteenId)`，每次实时查询 `account` 表的 `status` 与绑定关系——若账号已被停用或归属已调岗，立即返回 HTTP `403`（`NFR-506`）。
+   - 第二层（数据范围细粒度）：所有涉及本档口或本食堂的写/查接口在 Service 入口调用 P1 `DataScopeChecker.assertStallAccess(accountId, jti, stallId, canteenId)` 或 `assertCanteenAccess(accountId, jti, canteenId)`，每次实时查询 `account` 表的 `status` 与绑定关系——若账号已被停用或归属已调岗，立即返回 HTTP `403`（`NFR-506`）。
 
 ### 6.2 统一异常处理与响应信封
 
@@ -337,7 +338,7 @@ com.foodview.<domain>
    - 先过滤 `dish_archive.status = 'ACTIVE'` 且 `stall_dish.listing_status = 'LISTED'`，按关键词匹配菜名并叠加食堂/品类/价格带筛选条件。
    - 排序优先级：第一键为供应可用度桶（`AVAILABLE` / `REGULAR_LIMITED` / `TRIAL_LIMITED` 桶值 `0`，`SOLD_OUT` 桶值 `1`），确保售罄菜品稳定排在在售后方；第二键按用户指定排序（五维均分降序、价格升序或默认关联度），并批量组装 P3 提供的五维评分摘要，避免 N+1 查询。
 2. **共创排名与防重算法（`FR-321 / FR-324`）**：
-   - `tab = TRIAL_ENDED`（已结束试供榜）：筛选 `trial_supply.status IN ('ENDED', 'PROMOTED')`，以 `dish_archive_id` 聚合去重想尝票总数作为第一排序键（降序），同票时以该次试供 `trial_feedback` 五维综合均分作为第二排序键（降序），再按试供结束时间倒序打破平局。
+   - `tab = TRIAL_ENDED`（已结束试供榜）：筛选 `trial_supply.status IN ('ENDED', 'PROMOTED')`，以 `dish_archive_id` 聚合去重想尝票总数作为第一排序键（降序），同票时以该档案所有纳入排名的已结束试供的 `trial_feedback` 五维综合均分作为第二排序键（降序），再按试供结束时间倒序打破平局。
    - `tab = REGULAR_WANT`（常规想尝榜）：按 `dish_archive` 级想尝票数降序排列，严格避免跨档口重复累加同一档案票数（与 P5 看板口径一致）。
 3. **试供与常规限时到期定时扫描（幂等设计）**：定时任务每 5 分钟分批拉取到期记录，对每条记录以条件更新锁定状态（如 `status = 'IN_PROGRESS' AND end_at <= NOW()`）后再在同一事务内回调 P2 下架，保证任务重试或进程重启不会重复下架或误伤后续新发起的试供。
 
@@ -356,7 +357,7 @@ com.foodview.<domain>
 2. **`DataScopeChecker` 实时防越权算法（核心安全不变量）**：
    - 鉴于 JWT 有效期为 7 天且不做 refresh，若将 `bound_stall_id / bound_canteen_id` 或账号启用状态缓存进 Token，一旦运营停用账号或调岗，原 Token 将在剩余有效期内持续越权。
    - 因此所有受保护的档口/食堂/运营接口在 Controller `@PreAuthorize` 角色粗检通过后，必须在 Service 入口调用 `DataScopeChecker` 实时查 `account` 表：
-     1. 核验 `account.status == ACTIVE`（且对应会话未吊销），否则立即抛出 `403`。
+     1. 使用账号 ID 和 `jti` 核对当前会话。账号停用返回 `403/1003`，账号或会话不存在、会话吊销、会话到期返回 `401/401`，未完成首登改密返回 `403/1004`（例外见 §6）。
      2. 若角色为 `STALL_STAFF`，强制要求 `account.bound_stall_id == targetStallId`。
      3. 若角色为 `CANTEEN_ADMIN`，强制要求 `account.bound_canteen_id == targetCanteenId`（或目标档口所属食堂 ID 匹配）。
      4. 若角色为 `SCHOOL_ADMIN`，仅放行全校只读查询与超时督办接口，拒绝任何档口改价/上下架/反馈回复写入。
