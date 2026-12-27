@@ -59,7 +59,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import { onHide, onUnload } from "@dcloudio/uni-app";
 import { internalLogin, wechatLogin } from "@/api/auth";
 import { useAuthStore } from "@/stores/auth";
@@ -103,6 +103,7 @@ function cancelLogin() {
   internalLoading.value = false;
   devLoading.value = false;
 }
+watch(() => authStore.token, cancelLogin, { flush: "sync" });
 onHide(stopReturnTimer);
 onUnload(cancelLogin);
 

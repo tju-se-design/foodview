@@ -83,6 +83,29 @@ test("WeChat refusal leaves the visitor signed out", () => {
   assert.equal(mocks.store.token, "");
 });
 
+for (const method of ["internal", "wechat"]) {
+  test("late " + method + " callback cannot change another page's session", async () => {
+    const { mocks, login, pending } = loginPage();
+    const first = method === "internal" ? login.handleInternalLogin() : login.handleWechatLogin();
+    mocks.hide();
+
+    mocks["@/api/auth"] = { internalLogin: async () => ({ token: "second" }) };
+    const second = page("login", "username,password,handleInternalLogin", mocks);
+    second.username.value = "second-user";
+    second.password.value = "test-only";
+    await second.handleInternalLogin();
+    assert.equal(mocks.store.token, "second");
+
+    if (method === "internal") {
+      pending.resolve({ token: "first" });
+      await first;
+    } else {
+      mocks.wechat.fail();
+    }
+    assert.equal(mocks.store.token, "second");
+  });
+}
+
 function loginNavigation() {
   const { mocks, login, pending } = loginPage();
   const home = { route: "pages/index/index" };
