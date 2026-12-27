@@ -30,7 +30,6 @@
 		<java.version>25</java.version>
 		<mybatis-plus.version>3.5.18</mybatis-plus.version>
 		<jacoco.version>0.8.14</jacoco.version>
-		<skipUTs>false</skipUTs>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -129,13 +128,6 @@
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
-			</plugin>
-			<plugin>
-				<groupId>org.apache.maven.plugins</groupId>
-				<artifactId>maven-surefire-plugin</artifactId>
-				<configuration>
-					<skipTests>${skipUTs}</skipTests>
-				</configuration>
 			</plugin>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
@@ -238,4 +230,27 @@
 		</plugins>
 	</build>
 
+    <profiles>
+        <!-- Override Surefire only for the integration job. Otherwise honor Maven's skipTests. -->
+        <profile>
+            <id>skip-unit-tests</id>
+            <activation>
+                <property>
+                    <name>skipUTs</name>
+                    <value>true</value>
+                </property>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <skipTests>true</skipTests>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

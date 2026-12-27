@@ -34,6 +34,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.MockMvcPrint;
 import org.springframework.context.annotation.Bean;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -53,6 +54,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -727,12 +729,29 @@ class AccountFlywayIT {
                 .path("data").path("token").asText();
     }
 
+    @Test
+    @Order(3)
+    void failedResponseChecksDoNotPrintLoginData() throws Exception {
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        response.getWriter().write("""
+                {"code":0,"data":{"token":"synthetic-login-marker"}}
+                """);
+        MvcResult result = Mockito.mock(MvcResult.class);
+        Mockito.when(result.getResponse()).thenReturn(response);
+
+        AssertionError http = assertThrows(AssertionError.class, () -> assertStatusAndCode(result, 403, 0));
+        AssertionError business = assertThrows(AssertionError.class, () -> assertStatusAndCode(result, 200, 1003));
+        assertTrue(http.getMessage().contains("HTTP status"));
+        assertTrue(business.getMessage().contains("Business code"));
+        for (AssertionError failure : List.of(http, business)) {
+            assertFalse(failure.getMessage().contains("synthetic-login-marker"));
+        }
+    }
+
     private void assertStatusAndCode(MvcResult result, int expectedHttpStatus, int expectedBizCode) throws Exception {
-        assertEquals(expectedHttpStatus, result.getResponse().getStatus(),
-                "HTTP status mismatch, body=" + result.getResponse().getContentAsString());
+        assertEquals(expectedHttpStatus, result.getResponse().getStatus(), "HTTP status");
         JsonNode root = objectMapper.readTree(result.getResponse().getContentAsString());
-        assertEquals(expectedBizCode, root.path("code").asInt(-1),
-                "Business code mismatch, body=" + result.getResponse().getContentAsString());
+        assertEquals(expectedBizCode, root.path("code").asInt(-1), "Business code");
     }
 
     private List<UserSessionEntity> sessionsOf(Long accountId) {
