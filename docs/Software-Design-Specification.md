@@ -44,7 +44,7 @@
 | **前端状态与样式** | Pinia + 纯 CSS（`rpx` + `@media`） | Pinia `3.0.3` | 已落地 | 轻量维护登录态与角色视图；通过 `rpx` 适配移动端、通过 `@media` 断点适配 PC 管理视图；暂不引入重型 UI 组件库以控制微信小程序主包 `<= 2MB`（`SRS C1`），超限页面放入 `subPackages`。 |
 | **前端网络层** | 自封装 `src/request/index.ts` | 基于 `uni.request` | 已落地，含会话拦截 | 页面严禁直调 `uni.request` 或 DOM API；H5 使用相对路径 `/api` 规避硬编码主机名，小程序通过 `VITE_API_BASE` 指向已备案 HTTPS 域名。 |
 | **后端应用框架** | Java + Spring Boot（模块化单体） | JDK `25` / Spring Boot `4.1.2` / Maven `3.10` | 已落地 | 团队熟悉度高、生态完善；Boot 4.1 提供 `spring-boot-starter-webmvc` 与 `spring-boot-starter-flyway`，支持本地声明式事务与低成本单元测试；Maven 为唯一构建工具。 |
-| **认证与授权** | Spring Security + OAuth2 Resource Server（JWT） | `spring-boot-starter-security` + `spring-boot-starter-security-oauth2-resource-server` | 鉴权底座已落地 | 使用 Spring 官方内置 `NimbusJwtEncoder` 签发与资源服务器验签，避免引入第三方 `jjwt` 维护风险；单 Token 7 天无状态简化前后端续期；数据范围不写进 Token，由 `DataScopeChecker` 实时查库防越权。 |
+| **认证与授权** | Spring Security + OAuth2 Resource Server（JWT） | `spring-boot-starter-security` + `spring-boot-starter-security-oauth2-resource-server` | 鉴权底座已落地 | 使用 Spring 官方内置 `NimbusJwtEncoder` 签发与资源服务器验签，避免引入第三方 `jjwt` 维护风险；JWT 有效期 7 天，服务端在 `user_session` 记录签发与吊销；数据范围不写进 Token，由 `DataScopeChecker` 实时查库防越权。 |
 | **数据访问与迁移** | MyBatis-Plus + Flyway | MyBatis-Plus `3.5.18` / Flyway | 已落地至 V2 | 简单 CRUD 复用 `BaseMapper` 与分页插件，复杂聚合看板 SQL 落盘至 `resources/mapper/*.xml` 便于审查与调优；禁用 `ddl-auto`，所有表结构变更走递增 Flyway 脚本并坚持空库重放校验。 |
 | **关系型数据库** | MySQL（Docker 容器化） | MySQL `8.4`（`utf8mb4_0900_ai_ci`） | 已落地 | 支持高并发事务、复合索引与窗口/聚合查询；单库足以支撑 1 万学生 / 日均 5 万请求 / 峰值 100 QPS 的课程设计量级。 |
 | **外部集成点** | 微信开放平台 `jscode2session` | HTTPS 服务端调用 | 客户端已实现，真实微信联调待验 | 满足学生免填表微信授权登录（`FR-611`）；服务端使用 `code + appid + secret` 换取 `openid`，失败或用户拒绝时清晰降级为访客只读态（`UC-601` 备选流 2a/2b、`SRS §3.3`）。 |
@@ -124,9 +124,9 @@ com.foodview.<domain>
 
 | 表名 | 核心字段与类型 | 主键 / 逻辑外键 / 唯一约束 | 业务约束说明 |
 | --- | --- | --- | --- |
-| `account` | `id`, `account_type`（`STUDENT`/`INTERNAL`）, `role`（`STUDENT`/`STALL_STAFF`/`CANTEEN_ADMIN`/`SCHOOL_ADMIN`/`OPERATOR`）, `wechat_openid`（VARCHAR 64）, `username`（VARCHAR 64）, `password_hash`（VARCHAR 100）, `must_change_password`（TINYINT）, `nickname`（VARCHAR 64）, `bound_canteen_id`（BIGINT）, `bound_stall_id`（BIGINT）, `status`（`ACTIVE`/`DISABLED`）, `created_at`, `updated_at` | PK: `id`<br>UK: `uk_account_openid (wechat_openid)`<br>UK: `uk_account_username (username)`<br>逻辑 FK: `bound_canteen_id -> canteen.id`, `bound_stall_id -> stall.id` | 学生凭 `wechat_openid` 登录且隐藏实名；内部账号仅由平台运营创建，仅存 BCrypt 摘要，首次登录强制改密；档口员工必须绑定 `bound_stall_id`（及所属食堂），食堂管理员必须绑定 `bound_canteen_id`。 |
-| `user_session` | `id`, `account_id`, `jti`（VARCHAR 64）, `client_type`（`H5`/`MP_WEIXIN`）, `issued_at`, `expired_at`, `revoked_at`, `created_at` | PK: `id`<br>UK: `uk_session_jti (jti)`<br>逻辑 FK: `account_id -> account.id` | 记录 JWT 签发与停用审计；当运营停用内部账号时可按 `account_id` 标记吊销，确保被停用账号即时失效（配合 `DataScopeChecker` 实时校验 `account.status`）。 |
-| `notification` | `id`, `receiver_id`, `ticket_id`（可空）, `biz_type`（`TICKET_REPLIED`/`TICKET_REJECTED`/`TICKET_OVERDUE`/`REPORT_AUDITED`/`PROPOSAL_AUDITED`）, `title`（VARCHAR 120）, `content`（VARCHAR 500）, `is_read`（TINYINT DEFAULT 0）, `created_at` | PK: `id`<br>逻辑 FK: `receiver_id -> account.id`, `ticket_id -> feedback_ticket.id` | 全站统一站内通知表，仅通过 P1 `NotificationService` 写入。 |
+| `account` | `id`, `account_type`（`STUDENT`/`INTERNAL`）, `role`（`STUDENT`/`STALL_STAFF`/`CANTEEN_ADMIN`/`SCHOOL_ADMIN`/`OPERATOR`）, `wechat_openid`（VARCHAR 64）, `username`（VARCHAR 64）, `password_hash`（VARCHAR 100）, `must_change_password`（TINYINT）, `nickname`（VARCHAR 64）, `bound_canteen_id`（BIGINT）, `bound_stall_id`（BIGINT）, `status`（`ACTIVE`/`DISABLED`）, `created_at`, `updated_at` | PK: `id`<br>UK: `uk_account_openid (wechat_openid)`<br>UK: `uk_account_username (username)`<br>索引 `idx_account_role_status (role, status)`<br>逻辑 FK: `bound_canteen_id -> canteen.id`, `bound_stall_id -> stall.id` | 学生凭 `wechat_openid` 登录且隐藏实名；内部账号仅由平台运营创建，仅存 BCrypt 摘要，首次登录强制改密；档口员工必须绑定 `bound_stall_id`（及所属食堂），食堂管理员必须绑定 `bound_canteen_id`。 |
+| `user_session` | `id`, `account_id`, `jti`（VARCHAR 64）, `client_type`（`H5`/`MP_WEIXIN`）, `issued_at`, `expired_at`, `revoked_at`, `created_at` | PK: `id`<br>UK: `uk_session_jti (jti)`<br>索引 `idx_session_account_revoked (account_id, revoked_at)`<br>逻辑 FK: `account_id -> account.id` | 记录 JWT 签发与停用审计；当运营停用内部账号时可按 `account_id` 标记吊销，确保被停用账号即时失效（配合 `DataScopeChecker` 实时校验 `account.status`）。 |
+| `notification` | `id`, `receiver_id`, `ticket_id`（可空）, `biz_type`（VARCHAR 32）, `title`（VARCHAR 120）, `content`（VARCHAR 500）, `is_read`（TINYINT DEFAULT 0）, `created_at` | PK: `id`<br>索引 `idx_noti_receiver_read_time (receiver_id, is_read, created_at DESC)`<br>逻辑 FK: `receiver_id -> account.id`, `ticket_id -> feedback_ticket.id` | 全站统一站内通知表，仅通过 P1 `NotificationService` 写入。 |
 
 #### 4.2.2 食堂、档口与菜品档案域（`V3__dish.sql`，P2 负责，5 张表）
 
@@ -215,25 +215,25 @@ com.foodview.<domain>
 ### 6.1 鉴权与实时数据范围控制
 
 1. **认证链路（Spring Security + OAuth2 Resource Server）**：
-   - 学生端（微信小程序）：调用 `uni.login()` 获取临时 `code` -> 后端 `POST /api/auth/wechat-login` 调用微信 `jscode2session` 换取 `openid` -> 创建或查询 `account` -> `NimbusJwtEncoder` 签发 7 天无状态 JWT。
-   - H5 演示/开发测试登录：严格遵循 `UC-601` 备选流 2c 与 `docs/PLAN.md` 约束——前端仅在 `#ifdef H5` 且开发构建模式下暴露，**生产构建期彻底剔除，不得留作运行时配置开关**；后端仅在开发构建/本地 `dev` profile 下注册对应测试端点，生产打包严禁包含该入口。
-   - 内部账号（档口员工、食堂管理员、校方管理员、平台运营）：由平台运营发起创建。系统生成随机初始密码，创建成功时仅向该运营展示一次，密码经 `BCryptPasswordEncoder` 加盐哈希；`must_change_password = true` 时仅放行 `GET /api/auth/me` 与 `POST /api/auth/change-password`，其余受保护业务接口返回 `403/1004`（会话吊销 `401` 优先于首登改密拦截），改密成功后置 `false` 放行。
+   - 学生端（微信小程序）：调用 `uni.login()` 获取临时 `code` -> 后端 `POST /api/auth/wechat-login` 调用微信 `jscode2session` 换取 `openid` -> 创建或查询 `account` -> `NimbusJwtEncoder` 签发有效期 7 天的 JWT，并在同一事务内写入 `user_session`。
+   - H5 测试登录仅在 H5 开发构建中可用。生产 H5 和小程序在构建时剔除该入口。后端仅在 `dev` profile 且 `foodview.dev-login.enabled=true` 时注册 `DevAuthController`。生产环境请求 `POST /api/auth/dev-login` 返回 404。
+   - 内部账号（档口员工、食堂管理员、校方管理员、平台运营）：由平台运营发起创建。`CreateInternalAccountDTO` 先对用户名执行 `trim()`，再校验长度。查重和入库使用同一值。系统生成随机初始密码，创建成功时仅向该运营展示一次，密码经 `BCryptPasswordEncoder` 加盐哈希；`must_change_password = true` 时仅放行 `GET /api/auth/me` 与 `POST /api/auth/change-password`，已通过角色与参数检查的其他业务请求在常规会话校验时返回 `403/1004`（会话吊销 `401` 优先于首登改密拦截），改密成功后置 `false` 放行。
    - 内部登录通过 `clientType` 记录 H5 或微信小程序来源，仅供审计。运营创建有范围的账号时，`AdminAccountService` 在事务内调用 `ShopScopeService` 校验食堂存在、档口启用且归属相符。V3 缺表时返回 501，不写入账号。无 V3 时测试仅模拟约定列。验收时另在真实 V3 空库准备合成数据，核对正常绑定、错误归属及停用档口。
    - 改密和部署引导统一校验 8～64 个 UTF-16 代码单元、UTF-8 编码最多 72 字节。改密请求返回时须核对提交时的会话，切换身份后清除两项密码输入，旧响应不更新新账号的页面。
    - 通知标题和内容按 Unicode 码点计数，上限分别为 120 和 500。仅超限时截断并保留三个点的位置，避免拆开补充平面字符。
    - **JWT 载荷极简原则**：仅携带 `sub`（`accountId`）、`role`、`jti`、`iat` 与 `exp` 五项声明，**严禁将 `openid`、`bound_canteen_id`、`bound_stall_id` 或账号启用状态写入 Token**。
 2. **双层授权防越权**：
-   - 第一层（角色粗粒度）：Controller 方法标注 `@PreAuthorize("hasAnyRole(...)")`；公开只读接口（访客可看内容）在 `SecurityFilterChain` 显式 `permitAll()`，其余写操作默认 `authenticated()`。
+   - 第一层检查身份与角色。`SecurityConfig` 对公开入口显式放行，对 `/admin/accounts`、`/admin/accounts/**` 和 `/ops/**` 前置要求 `OPERATOR`。非运营登录后提交非法建号请求也先返回 `403/403`。账号管理控制器另设 `@PreAuthorize`。
    - 第二层（数据范围细粒度）：所有涉及本档口或本食堂的写/查接口在 Service 入口调用 P1 `DataScopeChecker.assertStallAccess(accountId, jti, stallId, canteenId)` 或 `assertCanteenAccess(accountId, jti, canteenId)`，每次实时查询 `account` 表的 `status` 与绑定关系——若账号已被停用或归属已调岗，立即返回 HTTP `403`（`NFR-506`）。
 
 ### 6.2 统一异常处理与响应信封
 
-- **Controller 层异常**：`GlobalExceptionHandler`（`@RestControllerAdvice`）统一拦截并转换为 `{ "code": <int>, "message": "<string>", "data": null }`（注：当前骨架 `GlobalExceptionHandler#handleBiz` 直接将 `errorCode.code()` 传给 `ResponseEntity.status(...)`，在引入 `1001 ~ 5999` 四位业务码前，须先将 `ErrorCode` 拆分为独立的 `httpStatus` 与业务 `code` 两字段）：
-  - `BizException` -> 返回对应 `ErrorCode` 的业务码与语义化 HTTP 状态码（`400 / 401 / 403 / 404 / 409`）。
+- **Controller 层异常**由 `GlobalExceptionHandler` 转为 `{ "code": <int>, "message": "<string>", "data": null }`。HTTP 状态取自 `ErrorCode.httpStatus()`，响应体业务码取自 `ErrorCode.code()`。
+  - `BizException` -> 返回对应 `ErrorCode` 的业务码与语义化 HTTP 状态码（如 V3 缺表导致绑定不可用时返回 `501/501`，微信换码失败返回 `502/1001`）。
   - `MethodArgumentNotValidException` / `ConstraintViolationException` -> HTTP `400` + `ErrorCode.INVALID_PARAM`。
   - `NoResourceFoundException`（未匹配路由与未暴露 Actuator 路径）-> 独立映射为 HTTP `404`（防止落入兜底分支返回 `500`）。
   - 未知异常 -> HTTP `500` + `ErrorCode.INTERNAL_ERROR`，服务端记录完整堆栈，客户端仅返回脱敏提示。
-- **过滤器链异常**：Spring Security 的认证失败（401）与鉴权拒绝（403）在进入 DispatcherServlet 前抛出，无法被 `@RestControllerAdvice` 捕获。因此在 `SecurityFilterChain` 中注册自定义 `JsonAuthenticationEntryPoint`（HTTP `401`, `code=401`）与 `JsonAccessDeniedHandler`（HTTP `403`, `code=403`），保证全站 100% 响应符合统一信封格式，前端无需兼容两套错误结构。
+- **过滤器链异常**：Spring Security 的认证失败（401）与鉴权拒绝（403）在进入 DispatcherServlet 前抛出，无法被 `@RestControllerAdvice` 捕获。因此在 `SecurityFilterChain` 中注册自定义 `JsonAuthenticationEntryPoint`（HTTP `401`, `code=401`）与 `JsonAccessDeniedHandler`（HTTP `403`, `code=403`），使业务接口的认证和权限错误也使用统一信封。Actuator 健康检查保留自身响应格式。前端仅在 HTTP 2xx 且 `code=0` 时接受成功结果。原密码错误（`401/1002`）和权限拒绝（`403`）保留当前会话，旧请求的失效响应不能清除新会话。
 
 ### 6.3 数据一致性与并发控制
 
@@ -251,7 +251,7 @@ com.foodview.<domain>
   - 评价公开 VO 仅输出 `authorNickname`，严禁输出 `studentId`、`wechatOpenid` 或真实身份字段。
   - 问题条目对外 VO（访客与其他学生）不可见 `replyContent`、`rejectReason` 与 `ticket_log`；学生本人仅可见 `public_note`、`reply_content`、`reject_reason`；`internal_remark` 仅在内部管理端 VO 出现；举报与审核记录对学生和访客完全不可见。
 - **输入校验与防注入**：所有请求体启用 Jakarta Validation（长度、枚举、`1~5` 评分范围、时间先后）；MyBatis-Plus 与 XML SQL 严禁使用 `${}` 拼接用户输入，统一使用 `#{}` 参数绑定防 SQL 注入；文本评价输出至 H5 时依靠 Vue 默认模板转义防 XSS，严禁使用 `v-html` 渲染用户内容。
-- **攻击面收敛**：Actuator 仅暴露 `health` 端点（`/api/actuator/health`），禁用 `env`、`beans`、`heapdump` 等敏感端点；生产构建关闭 Swagger UI 且在构建期彻底剔除 H5 测试登录入口。
+- **攻击面收敛**：Actuator 仅暴露 `health` 端点（`/api/actuator/health`），禁用 `env`、`beans`、`heapdump` 等敏感端点；当前未接入 Swagger UI。生产 H5 构建剔除测试登录入口。
 
 ### 6.5 可维护性与质量门禁
 
@@ -348,14 +348,14 @@ com.foodview.<domain>
 
 ### 7.3 构件三：JWT 认证与实时数据范围鉴权引擎（`account/` & `common/` · P1 负责）
 
-> **一句话职责**：统一承接微信与内部账号认证、无状态 JWT 签发与校验、过滤器链异常信封化、实时查库防越权（`DataScopeChecker`）以及全站站内通知写入收口。
+> **一句话职责**：统一承接微信与内部账号认证、JWT 签发、验签与数据库会话校验、过滤器链异常信封化、实时查库防越权（`DataScopeChecker`）以及全站站内通知写入收口。
 
 #### 7.3.1 认证、鉴权与异常信封协同逻辑
 
 1. **双通道登录与失败降级**：
-   - 微信登录（`POST /api/auth/wechat-login`）：服务端持 `code + appid + secret` 请求 `jscode2session`；成功则按 `wechat_openid` 查找或创建学生账号并由 `NimbusJwtEncoder` 签发 7 天无状态 JWT（载荷仅含 `sub`、`role`、`jti`、`iat`、`exp` 五项声明）；微信超时/拒绝授权时返回明确错误码（`502/1001`），前端清理本地 Token 并保持访客只读态（`UC-601` 备选流 2a/2b）。
+   - 微信登录时，用户取消授权或小程序未取得 code，当前登录流程回到访客态，不发送换码请求。取得 code 后调用 `POST /api/auth/wechat-login`。服务端换码失败返回 `502/1001`，成功则按 `wechat_openid` 查找或创建学生账号并签发 JWT（见 §6.1）。切换身份后忽略旧回调。
    - 内部账号登录（`POST /api/auth/internal-login`）：校验 `username`、`BCrypt` 密码哈希及 `status = 'ACTIVE'`；停用账号直接拒绝登录（`403`）。
-   - H5 开发测试登录：前端通过 `#ifdef H5` 且仅在开发模式下渲染，后端通过开发配置条件注册，**生产打包构建期彻底剔除**（非运行时开关）。
+   - H5 测试登录适用 §6.1 的构建与注册条件。
 2. **`DataScopeChecker` 实时防越权算法（核心安全不变量）**：
    - 鉴于 JWT 有效期为 7 天且不做 refresh，若将 `bound_stall_id / bound_canteen_id` 或账号启用状态缓存进 Token，一旦运营停用账号或调岗，原 Token 将在剩余有效期内持续越权。
    - 因此所有受保护的档口/食堂/运营接口在 Controller `@PreAuthorize` 角色粗检通过后，必须在 Service 入口调用 `DataScopeChecker` 实时查 `account` 表：
@@ -364,7 +364,7 @@ com.foodview.<domain>
      3. 若角色为 `CANTEEN_ADMIN`，强制要求 `account.bound_canteen_id == targetCanteenId`（或目标档口所属食堂 ID 匹配）。
      4. 若角色为 `SCHOOL_ADMIN`，仅放行全校只读查询与超时督办接口，拒绝任何档口改价/上下架/反馈回复写入。
 3. **`ErrorCode` 双字段拆分与统一信封兜底**：
-   - 将骨架阶段的 `ErrorCode` 拆分为 `httpStatus`（`200/400/401/403/404/409/500/501`）与业务 `code`（通用段 + `1xxx~5xxx` 域分段），保证 `GlobalExceptionHandler` 始终输出合法 HTTP 状态码与可定位域的业务码。
+   - `ErrorCode` 用 `httpStatus` 表示协议状态，用 `code` 区分通用错误和领域错误。例如微信换码失败对应 HTTP 502 和业务码 1001。成功响应由 `ApiResponse.ok` 设置业务码 0。
    - 在 `SecurityFilterChain` 注册 `JsonAuthenticationEntryPoint`（`401`）与 `JsonAccessDeniedHandler`（`403`），覆盖过滤器链抛出但无法进入 `@RestControllerAdvice` 的认证/鉴权异常。
 
 ---
