@@ -93,6 +93,35 @@ class SecurityFilterChainTest {
     }
 
     @Test
+    void accountCreationChecksUsernameLengthAfterTrimming() throws Exception {
+        String token = jwtService.issueToken(1L, AccountRole.OPERATOR).token();
+        for (String username : new String[]{" x ", " ab ", "x".repeat(65)}) {
+            mockMvc.perform(post("/admin/accounts")
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"username":"%s","role":"SCHOOL_ADMIN","nickname":"校方"}
+                                    """.formatted(username)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value(400));
+        }
+        org.mockito.Mockito.verifyNoInteractions(adminAccountService);
+
+        for (String username : new String[]{"abc", "x".repeat(64)}) {
+            mockMvc.perform(post("/admin/accounts")
+                            .header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    {"username":" %s ","role":"SCHOOL_ADMIN","nickname":"校方"}
+                                    """.formatted(username)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value(0));
+            org.mockito.Mockito.verify(adminAccountService).createInternalAccount(eq(1L), any(),
+                    org.mockito.ArgumentMatchers.argThat(dto -> username.equals(dto.username())));
+        }
+    }
+
+    @Test
     void validJwtPassesAuthenticationAndMapsRoleForPreAuthorize() throws Exception {
         String studentToken = jwtService.issueToken(101L, AccountRole.STUDENT).token();
         when(authService.getCurrentAccount(eq(101L), any())).thenReturn(

@@ -59,7 +59,7 @@ public class AdminAccountService {
         if (dto.boundCanteenId() != null) {
             shopScopeService.requireBinding(dto.boundCanteenId(), dto.boundStallId());
         }
-        String normalizedUsername = dto.username().trim();
+        String normalizedUsername = dto.username();
         Long existing = accountMapper.selectCount(
                 new LambdaQueryWrapper<AccountEntity>().eq(AccountEntity::getUsername, normalizedUsername)
         );
