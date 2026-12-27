@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.foodview.cocreation.mapper.DishProposalMapper">
+    <update id="auditPending">
+        UPDATE dish_proposal
+        SET review_status = #{decision},
+            reject_reason = #{reason},
+            auditor_id = #{operatorId},
+            audited_at = CURRENT_TIMESTAMP
+        WHERE id = #{id} AND review_status = 'PENDING'
+    </update>
+</mapper>
