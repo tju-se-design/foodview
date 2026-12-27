@@ -58,7 +58,7 @@ public class SecurityConfig {
                                 "/proposals", "/co-creation/rankings"
                         ).permitAll()
                         // 平台运营专属路由在过滤器链前置拦截，避免未授权角色探测参数校验信息
-                        .requestMatchers("/admin/accounts", "/admin/accounts/**").hasRole("OPERATOR")
+                        .requestMatchers("/admin/accounts", "/admin/accounts/**", "/ops/**").hasRole("OPERATOR")
                         .anyRequest().authenticated()
                 )
                 .oauth2ResourceServer(oauth2 -> oauth2

@@ -6,7 +6,7 @@
 
 ## 前提
 
-- 代码仍处骨架阶段：后端只有统一响应、异常处理、健康检查和一个测试端点，业务表未建。
+- 主线已合入 [#24](https://github.com/tju-se-design/foodview/pull/24)，包含账号、会话、通知、鉴权及 V2 迁移。V3 食堂与档口数据仍待 P2 接入。
 - 需求已基线化：SRS v1.0，`models/` 下 27 个 puml 模型（用例图、领域类图、状态图、顺序图）。
 - 鉴权已定为 Spring Security + JWT，见约定文件第 8 节。
 - 本文件不排期，只说明依赖关系：谁必须先交付，谁可以并行。
@@ -33,22 +33,23 @@ P3 的用例最多：8 个 P0 用例，含问题条目的六状态机（待受�
 
 ## 鉴权底座（P1）
 
-依赖用 `spring-boot-starter-security` 与 `spring-boot-starter-oauth2-resource-server`，签发走 `NimbusJwtEncoder`，校验交给 `.oauth2ResourceServer(jwt -> ...)`，这样手写的 JWT 逻辑只剩签发一处。Boot 4 改过若干 starter 名字，落依赖时按实际坐标确认。不引入 `jjwt`：它的版本要自己钉，和仓库"不手钉依赖版本"的习惯相反。
+后端使用 `spring-boot-starter-security` 和 `spring-boot-starter-security-oauth2-resource-server`，由 `NimbusJwtEncoder` 签发令牌，资源服务器负责签名和时效校验。
 
 P1 的交付清单：
 
-- `SecurityFilterChain`：无状态，关 CSRF 与 formLogin/httpBasic；公开面只放 FR-512 规定的只读接口和 `/actuator/health`，其余要求认证。
-- `JwtService`：签发 `sub=accountId`、`role`、`exp`，有效期 7 天。密钥读环境变量，本地开发值标注 local-only，生产由环境提供。
+- `SecurityFilterChain`：无状态，关 CSRF 与 formLogin/httpBasic；业务公开面按 FR-512 限定，登录入口、`/ping` 和健康检查允许匿名访问，未暴露的 Actuator 路径返回 404。
+- `JwtService`：签发 `sub=accountId`、`role`、`jti`、`iat`、`exp`，有效期 7 天。密钥读环境变量，本地开发值标注 local-only，生产由环境提供。
 - 认证失败和鉴权失败各配一个处理器，输出 `{code, message, data}` 信封。这两类异常发生在过滤器链里，`@RestControllerAdvice` 接不到，不配处理器前端只能拿到空 body。
-- 数据范围不放 token。token 只带 accountId 和 role，档口与食堂的归属每次查库，否则改一次绑定要等 token 过期才生效，这段时间里越权请求会成功。
-- 内部账号用 `BCryptPasswordEncoder`；小程序登录走 `uni.login` → `jscode2session` → openid → 建账号 → 签 token。
+- 数据范围不写入 JWT。受保护请求用账号 ID 和 `jti` 核对会话归属、到期时间与吊销状态，并实时核对账号状态及档口、食堂绑定。
+- 系统为新建内部账号生成初始密码，创建成功时仅展示一次，使用 `BCryptPasswordEncoder` 保存摘要；小程序登录走 `uni.login` → `jscode2session` → openid → 建账号 → 签 token。
 - H5 开发期的测试登录入口按 UC-601 备选流 2c 处理：`#ifdef H5` 编译期剔除，不能做成运行时开关。
-- `src/request/index.ts` 统一加 `Authorization: Bearer`，token 存 `uni.setStorageSync`，401 时清 token 回访客态。
+- `src/request/index.ts` 统一加 `Authorization: Bearer`，token 存 `uni.setStorageSync`，当前会话失效时回访客态。原密码错误 `401/1002` 和 `403` 保留会话，旧回调不得覆盖新身份。
 
 ## 跨模块契约
 
 | 契约 | 拥有者 | 使用方 | 规则 |
 | --- | --- | --- | --- |
+| 账号范围绑定 | P2 食堂与档口域 | P1 创建内部账号 | 通过 `ShopScopeService.requireBinding` 校验存在性及归属。V3 真实表尚待联调 |
 | 档口供应状态迁移 | P2 | P4 的试供发起与到期下架 | 只调方法，不改状态字段，否则 `stall-supply-state.puml` 一张状态图两处实现 |
 | 五维评分聚合 | P3 | P2 详情页、P4 排名、P5 看板 | 一份 SQL；档案票数不按档口重复累加（FR-431） |
 | 超时判定 | P3 | P5 看板高亮、P1 站内通知 | NFR-503 的 48h/72h 只有一处实现 |
@@ -59,7 +60,7 @@ P1 的交付清单：
 
 当前分工表将试供反馈写入列在 P3 名下，[接口契约](API-Contract.md) 则把 `POST /api/trials/{id}/feedbacks` 列在菜单共创域。结合[详细设计](Software-Design-Specification.md)，建议由 P4 处理试供定向反馈，P3 继续处理普通评价。具体归属待相关成员确认。
 
-- 普通评价使用 `review`。已结束试供榜按想尝票数排序，同票时比较该次试供的 `trial_feedback` 五维均分，不混入普通评价。档口供应状态仍通过 P2 的接口变更。
+- 普通评价使用 `review`。已结束试供榜按想尝票数排序，同票时依 FR-324 按菜品档案汇总所有符合排名条件的已结束试供，以 `trial_feedback` 五维均分比较，不混入普通评价。档口供应状态仍通过 P2 的接口变更。
 - **FR-431 核对示例**：同一菜品档案关联两个档口，档案共有 7 张想尝票。看板同时选中两个档口时应显示 7 票，不能累加为 14 票。
 
 ## 依赖顺序

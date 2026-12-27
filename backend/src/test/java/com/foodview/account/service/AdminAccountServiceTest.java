@@ -10,6 +10,7 @@ import com.foodview.account.mapper.AccountMapper;
 import com.foodview.account.mapper.UserSessionMapper;
 import com.foodview.account.security.DataScopeChecker;
 import com.foodview.account.vo.AccountVO;
+import com.foodview.account.vo.CreatedAccountVO;
 import com.foodview.common.api.ErrorCode;
 import com.foodview.common.exception.BizException;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,32 +41,33 @@ class AdminAccountServiceTest {
         accountMapper = mock(AccountMapper.class);
         userSessionMapper = mock(UserSessionMapper.class);
         dataScopeChecker = mock(DataScopeChecker.class);
-        service = new AdminAccountService(accountMapper, userSessionMapper, new BCryptPasswordEncoder(), dataScopeChecker);
+        service = new AdminAccountService(accountMapper, userSessionMapper, new BCryptPasswordEncoder(),
+                dataScopeChecker, mock(com.foodview.shop.service.ShopScopeService.class));
     }
 
     @Test
     void validatesRoleAndScopeForAllFiveRolesPerUc602Alt1a() {
         // STUDENT 不可在此分配
         assertEquals(ErrorCode.INVALID_PARAM, assertThrows(BizException.class, () -> service.createInternalAccount(1L, "jti-op",
-                new CreateInternalAccountDTO("stu_1", "InitPass#2026", AccountRole.STUDENT, "学生", null, null))).getErrorCode());
+                new CreateInternalAccountDTO("stu_1", AccountRole.STUDENT, "学生", null, null))).getErrorCode());
 
         // STALL_STAFF 缺档口或缺食堂
         assertEquals(ErrorCode.INVALID_PARAM, assertThrows(BizException.class, () -> service.createInternalAccount(1L, "jti-op",
-                new CreateInternalAccountDTO("stall_bad1", "InitPass#2026", AccountRole.STALL_STAFF, "缺档口", 1L, null))).getErrorCode());
+                new CreateInternalAccountDTO("stall_bad1", AccountRole.STALL_STAFF, "缺档口", 1L, null))).getErrorCode());
         assertEquals(ErrorCode.INVALID_PARAM, assertThrows(BizException.class, () -> service.createInternalAccount(1L, "jti-op",
-                new CreateInternalAccountDTO("stall_bad2", "InitPass#2026", AccountRole.STALL_STAFF, "缺食堂", null, 8L))).getErrorCode());
+                new CreateInternalAccountDTO("stall_bad2", AccountRole.STALL_STAFF, "缺食堂", null, 8L))).getErrorCode());
 
         // CANTEEN_ADMIN 缺食堂或误绑档口
         assertEquals(ErrorCode.INVALID_PARAM, assertThrows(BizException.class, () -> service.createInternalAccount(1L, "jti-op",
-                new CreateInternalAccountDTO("ca_bad1", "InitPass#2026", AccountRole.CANTEEN_ADMIN, "缺食堂", null, null))).getErrorCode());
+                new CreateInternalAccountDTO("ca_bad1", AccountRole.CANTEEN_ADMIN, "缺食堂", null, null))).getErrorCode());
         assertEquals(ErrorCode.INVALID_PARAM, assertThrows(BizException.class, () -> service.createInternalAccount(1L, "jti-op",
-                new CreateInternalAccountDTO("ca_bad2", "InitPass#2026", AccountRole.CANTEEN_ADMIN, "误绑档口", 1L, 8L))).getErrorCode());
+                new CreateInternalAccountDTO("ca_bad2", AccountRole.CANTEEN_ADMIN, "误绑档口", 1L, 8L))).getErrorCode());
 
         // SCHOOL_ADMIN / OPERATOR 不可绑定食堂或档口
         assertEquals(ErrorCode.INVALID_PARAM, assertThrows(BizException.class, () -> service.createInternalAccount(1L, "jti-op",
-                new CreateInternalAccountDTO("sa_bad1", "InitPass#2026", AccountRole.SCHOOL_ADMIN, "校方", 1L, null))).getErrorCode());
+                new CreateInternalAccountDTO("sa_bad1", AccountRole.SCHOOL_ADMIN, "校方", 1L, null))).getErrorCode());
         assertEquals(ErrorCode.INVALID_PARAM, assertThrows(BizException.class, () -> service.createInternalAccount(1L, "jti-op",
-                new CreateInternalAccountDTO("op_bad1", "InitPass#2026", AccountRole.OPERATOR, "运营", null, 8L))).getErrorCode());
+                new CreateInternalAccountDTO("op_bad1", AccountRole.OPERATOR, "运营", null, 8L))).getErrorCode());
     }
 
     @Test
@@ -77,18 +79,23 @@ class AdminAccountServiceTest {
             return 1;
         }).when(accountMapper).insert(any(AccountEntity.class));
 
-        AccountVO stall = service.createInternalAccount(1L, "jti-op",
-                new CreateInternalAccountDTO("stall_ok", "InitPass#2026", AccountRole.STALL_STAFF, "二楼砂锅窗口", 1L, 8L));
+        CreatedAccountVO created = service.createInternalAccount(1L, "jti-op",
+                new CreateInternalAccountDTO("stall_ok", AccountRole.STALL_STAFF, "二楼砂锅窗口", 1L, 8L));
+        AccountVO stall = created.account();
+        var saved = org.mockito.ArgumentCaptor.forClass(AccountEntity.class);
+        verify(accountMapper).insert(saved.capture());
+        assertTrue(new BCryptPasswordEncoder().matches(created.initialPassword(), saved.getValue().getPasswordHash()));
+        assertTrue(created.initialPassword().length() >= 16);
         assertEquals(55L, stall.id());
         assertEquals("STALL_STAFF", stall.role());
         assertTrue(stall.mustChangePassword());
 
         AccountVO canteen = service.createInternalAccount(1L, "jti-op",
-                new CreateInternalAccountDTO("canteen_ok", "InitPass#2026", AccountRole.CANTEEN_ADMIN, "一食堂管理", 1L, null));
+                new CreateInternalAccountDTO("canteen_ok", AccountRole.CANTEEN_ADMIN, "一食堂管理", 1L, null)).account();
         assertEquals("CANTEEN_ADMIN", canteen.role());
 
         AccountVO school = service.createInternalAccount(1L, "jti-op",
-                new CreateInternalAccountDTO("school_ok", "InitPass#2026", AccountRole.SCHOOL_ADMIN, "校方督办", null, null));
+                new CreateInternalAccountDTO("school_ok", AccountRole.SCHOOL_ADMIN, "校方督办", null, null)).account();
         assertEquals("SCHOOL_ADMIN", school.role());
     }
 
@@ -96,7 +103,7 @@ class AdminAccountServiceTest {
     void rejectsDuplicateUsernameOnCountOrConcurrentInsertWith409Conflict() {
         when(accountMapper.selectCount(any())).thenReturn(1L);
         CreateInternalAccountDTO dto = new CreateInternalAccountDTO(
-                "dup_admin", "InitPass#2026", AccountRole.CANTEEN_ADMIN, "重复管理员", 1L, null
+                "dup_admin", AccountRole.CANTEEN_ADMIN, "重复管理员", 1L, null
         );
         BizException ex = assertThrows(BizException.class, () -> service.createInternalAccount(1L, "jti-op", dto));
         assertEquals(ErrorCode.USERNAME_ALREADY_EXISTS, ex.getErrorCode());
