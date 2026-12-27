@@ -7,6 +7,7 @@ import com.foodview.account.enums.AccountStatus;
 import com.foodview.account.enums.AccountType;
 import com.foodview.account.mapper.AccountMapper;
 import com.foodview.account.security.FoodviewSecurityProperties;
+import com.foodview.account.security.PasswordPolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -17,7 +18,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 初始部署引导创建平台运营账号（FR-612 / UC-602）。
- * 仅当环境变量注入了非空用户名与 >= 8 位密码时执行，且幂等不重复写入。
+ * 仅当环境变量注入了非空用户名与符合密码规则的凭据时执行，且幂等不重复写入。
  */
 @Component
 public class OperatorBootstrapRunner implements ApplicationRunner {
@@ -48,8 +49,8 @@ public class OperatorBootstrapRunner implements ApplicationRunner {
         }
         String username = bootstrap.operatorUsername().trim();
         String password = bootstrap.operatorPassword();
-        if (password.length() < 8) {
-            log.warn("Skip bootstrap operator creation because BOOTSTRAP_OPERATOR_PASSWORD is shorter than 8 chars");
+        if (!PasswordPolicy.accepts(password)) {
+            log.warn("跳过初始运营账号创建，{}", PasswordPolicy.REQUIREMENTS);
             return;
         }
         Long existing = accountMapper.selectCount(
@@ -72,9 +73,9 @@ public class OperatorBootstrapRunner implements ApplicationRunner {
         operator.setStatus(AccountStatus.ACTIVE.name());
         try {
             accountMapper.insert(operator);
-            log.info("Bootstrapped initial OPERATOR account: {}", username);
+            log.info("Bootstrapped initial OPERATOR account");
         } catch (DuplicateKeyException ignored) {
-            log.info("Bootstrap OPERATOR account already exists: {}", username);
+            log.info("Bootstrap OPERATOR account already exists");
         }
     }
 }

@@ -5,6 +5,7 @@ import com.foodview.account.dto.UpdateAccountStatusDTO;
 import com.foodview.account.security.CurrentUser;
 import com.foodview.account.service.AdminAccountService;
 import com.foodview.account.vo.AccountVO;
+import com.foodview.account.vo.CreatedAccountVO;
 import com.foodview.common.api.ApiResponse;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -29,7 +30,7 @@ public class AdminAccountController {
     }
 
     @PostMapping
-    public ApiResponse<AccountVO> create(
+    public ApiResponse<CreatedAccountVO> create(
             @AuthenticationPrincipal Jwt jwt,
             @Valid @RequestBody CreateInternalAccountDTO dto
     ) {
