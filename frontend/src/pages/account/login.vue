@@ -60,7 +60,7 @@
 
 <script setup lang="ts">
 import { ref } from "vue";
-import { onUnload } from "@dcloudio/uni-app";
+import { onHide, onUnload } from "@dcloudio/uni-app";
 import { internalLogin, wechatLogin } from "@/api/auth";
 import { useAuthStore } from "@/stores/auth";
 
@@ -87,22 +87,67 @@ const devAccounts = import.meta.env.DEV
 
 // 同一页只接受最后一次登录意图。离开页面也要撤销尚未返回的请求。
 let attempt = 0;
+let returnTimer: ReturnType<typeof setTimeout> | undefined;
+
+function stopReturnTimer() {
+  if (returnTimer !== undefined) {
+    clearTimeout(returnTimer);
+    returnTimer = undefined;
+  }
+}
+
 function cancelLogin() {
+  stopReturnTimer();
   attempt += 1;
   wechatLoading.value = false;
   internalLoading.value = false;
   devLoading.value = false;
 }
+onHide(stopReturnTimer);
 onUnload(cancelLogin);
 
 function finishLogin() {
   cancelLogin();
   uni.showToast({ title: "登录成功", icon: "success" });
-  uni.navigateBack({
-    fail: () => {
-      uni.reLaunch({ url: "/pages/index/index" });
-    },
-  });
+  password.value = "";
+  const pages = getCurrentPages();
+  const canGoBack = pages.length > 1;
+  const loginPage = pages[pages.length - 1];
+  const current = attempt;
+  const token = authStore.token;
+
+  function stillOnLogin() {
+    const stack = getCurrentPages();
+    return current === attempt && authStore.token === token && stack[stack.length - 1] === loginPage;
+  }
+
+  function openHome() {
+    uni.reLaunch({
+      url: "/pages/index/index",
+      fail: () => {
+        if (stillOnLogin()) {
+          errorText.value = !canGoBack
+            ? "登录成功，首页打开失败，请重新进入应用"
+            : "登录成功，自动返回失败，请手动返回";
+        }
+      },
+    });
+  }
+
+  if (!canGoBack) {
+    openHome();
+    return;
+  }
+
+  function recoverIfStuck() {
+    if (current !== attempt || returnTimer === undefined) return;
+    stopReturnTimer();
+    if (stillOnLogin()) openHome();
+  }
+
+  // 微信可能报告 navigateBack:ok 却没有出栈。只在原登录页仍处于栈顶时补救一次。
+  returnTimer = setTimeout(recoverIfStuck, 1500);
+  uni.navigateBack({ delta: 1, fail: recoverIfStuck });
 }
 
 // #ifdef MP-WEIXIN
