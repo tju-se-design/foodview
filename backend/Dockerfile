@@ -8,7 +8,8 @@ COPY .mvn .mvn
 RUN chmod +x mvnw && ./mvnw -B dependency:go-offline
 
 COPY src src
-RUN ./mvnw -B -DskipTests package
+# Keep test compilation, but skip execution with both the standard and split Surefire configs.
+RUN ./mvnw -B -DskipTests -DskipUTs=true package
 
 FROM eclipse-temurin:25-jre AS runtime
 WORKDIR /app
