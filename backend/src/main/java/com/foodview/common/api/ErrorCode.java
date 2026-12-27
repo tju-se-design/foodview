@@ -23,7 +23,10 @@ public enum ErrorCode {
     ACCOUNT_DISABLED(1003, HttpStatus.FORBIDDEN, "账号已停用"),
     MUST_CHANGE_PASSWORD(1004, HttpStatus.FORBIDDEN, "首次登录请先修改密码"),
     USERNAME_ALREADY_EXISTS(1005, HttpStatus.CONFLICT, "用户名已存在"),
-    DATA_SCOPE_FORBIDDEN(1006, HttpStatus.FORBIDDEN, "无权操作该范围的数据");
+    DATA_SCOPE_FORBIDDEN(1006, HttpStatus.FORBIDDEN, "无权操作该范围的数据"),
+
+    // 4xxx 菜单共创域（P4）
+    TRIAL_DURATION_INVALID(4003, HttpStatus.BAD_REQUEST, "试供时长须在 24 至 336 小时之间（含上下限）");
 
     private final int code;
     private final HttpStatus httpStatus;

@@ -15,4 +15,9 @@ public record CreateInternalAccountDTO(
         @Positive(message = "绑定食堂 ID 必须为正整数") Long boundCanteenId,
         @Positive(message = "绑定档口 ID 必须为正整数") Long boundStallId
 ) {
+    public CreateInternalAccountDTO {
+        if (username != null) {
+            username = username.trim();
+        }
+    }
 }

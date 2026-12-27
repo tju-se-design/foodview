@@ -12,7 +12,9 @@ function page(name, expose, mocks) {
   const js = ts.transpile(source, { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS });
   const exports = {};
   const deps = { vue, ...mocks };
-  new Function("require", "exports", "uni", js)((key) => deps[key], exports, mocks.uni);
+  new Function("require", "exports", "uni", "getCurrentPages", js)(
+    (key) => deps[key], exports, mocks.uni, () => mocks.pages ?? [],
+  );
   return exports;
 }
 
@@ -46,7 +48,7 @@ function loginPage() {
   const mocks = fixture();
   const pending = Promise.withResolvers();
   mocks["@/api/auth"] = { internalLogin: () => pending.promise };
-  const login = page("login", "username,password,handleInternalLogin,handleWechatLogin,continueAsVisitor", mocks);
+  const login = page("login", "username,password,errorText,handleInternalLogin,handleWechatLogin,continueAsVisitor", mocks);
   login.username.value = "test-user";
   login.password.value = "test-only";
   return { mocks, login, pending };
@@ -80,6 +82,129 @@ test("WeChat refusal leaves the visitor signed out", () => {
   mocks.wechat.fail();
   assert.equal(mocks.store.token, "");
 });
+
+for (const method of ["internal", "wechat"]) {
+  test("late " + method + " callback cannot change another page's session", async () => {
+    const { mocks, login, pending } = loginPage();
+    const first = method === "internal" ? login.handleInternalLogin() : login.handleWechatLogin();
+    mocks.hide();
+
+    mocks["@/api/auth"] = { internalLogin: async () => ({ token: "second" }) };
+    const second = page("login", "username,password,handleInternalLogin", mocks);
+    second.username.value = "second-user";
+    second.password.value = "test-only";
+    await second.handleInternalLogin();
+    assert.equal(mocks.store.token, "second");
+
+    if (method === "internal") {
+      pending.resolve({ token: "first" });
+      await first;
+    } else {
+      mocks.wechat.fail();
+    }
+    assert.equal(mocks.store.token, "second");
+  });
+}
+
+function loginNavigation() {
+  const { mocks, login, pending } = loginPage();
+  const home = { route: "pages/index/index" };
+  const form = { route: "pages/account/login" };
+  const stack = [home, form];
+  const launches = [];
+  let back;
+  mocks.pages = stack;
+  mocks.uni.navigateBack = (options) => { back = options; };
+  mocks.uni.reLaunch = ({ url }) => launches.push(url);
+  async function submit() {
+    const request = login.handleInternalLogin();
+    pending.resolve({ token: "current" });
+    await request;
+  }
+  return { mocks, login, stack, launches, submit, back: () => back };
+}
+
+test("direct login opens home without trying to pop a one-page stack", async () => {
+  const nav = loginNavigation();
+  nav.stack.shift();
+  await nav.submit();
+  assert.equal(nav.back(), undefined);
+  assert.deepEqual(nav.launches, ["/pages/index/index"]);
+});
+
+test("a successful return to notifications must not send the user home", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const nav = loginNavigation();
+  nav.stack[0].route = "pages/account/notifications";
+  await nav.submit();
+  assert.equal(nav.back().delta, 1);
+  nav.stack.pop();
+  t.mock.timers.tick(5000);
+  assert.deepEqual(nav.launches, []);
+});
+
+test("a stuck login page falls back once even if the back call reports success", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const nav = loginNavigation();
+  await nav.submit();
+  nav.back().success?.({ errMsg: "navigateBack:ok" });
+  assert.deepEqual(nav.launches, []);
+  t.mock.timers.tick(5000);
+  assert.deepEqual(nav.launches, ["/pages/index/index"]);
+  nav.back().fail();
+  assert.equal(nav.launches.length, 1);
+});
+
+test("explicit back failure immediately returns home only once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const nav = loginNavigation();
+  await nav.submit();
+  nav.back().fail();
+  assert.deepEqual(nav.launches, ["/pages/index/index"]);
+  t.mock.timers.tick(5000);
+  assert.equal(nav.launches.length, 1);
+});
+
+for (const direct of [true, false]) {
+  test("failed home navigation keeps the session and explains recovery, direct=" + direct, async () => {
+    const nav = loginNavigation();
+    if (direct) nav.stack.shift();
+    nav.mocks.uni.reLaunch = ({ fail }) => fail();
+    await nav.submit();
+    if (!direct) nav.back().fail();
+    assert.equal(nav.mocks.store.token, "current");
+    assert.equal(nav.login.password.value, "");
+    assert.match(nav.login.errorText.value, direct ? /重新进入应用/ : /手动返回/);
+  });
+}
+
+test("a late home navigation failure cannot overwrite a new login", async () => {
+  const nav = loginNavigation();
+  let failure;
+  nav.mocks.uni.reLaunch = ({ fail }) => { failure = fail; };
+  await nav.submit();
+  nav.back().fail();
+  nav.login.handleWechatLogin();
+  failure();
+  assert.equal(nav.login.errorText.value, "");
+});
+
+for (const action of ["unload", "hide", "visitor", "switch", "another login"]) {
+  test("ignore delayed back failure and timer after " + action, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const nav = loginNavigation();
+    await nav.submit();
+    const back = nav.back();
+    if (action === "unload") nav.mocks.leave();
+    if (action === "hide") nav.mocks.hide();
+    if (action === "visitor") nav.login.continueAsVisitor();
+    if (action === "switch") nav.mocks.store.token = "other";
+    if (action === "another login") nav.login.handleWechatLogin();
+    back.fail();
+    t.mock.timers.tick(5000);
+    assert.equal(nav.launches.length, action === "visitor" ? 1 : 0);
+  });
+}
 
 function notifications() {
   const mocks = fixture();
