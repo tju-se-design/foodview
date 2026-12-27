@@ -212,7 +212,8 @@
 | `POST` | `/api/ops/dish-archives/merge` | 平台运营合并重复/争议菜品档案（迁移关联并去重想尝票） | `OPERATOR` | `{ "sourceArchiveId": 108, "targetArchiveId": 12, "reason": "同名重复建档" }` | `403`, `2003`, `2006` |
 | `POST` | `/api/ops/dish-archives/duplicates/dismiss` | 平台运营将候选对标记为“非重复”，后续不再提示（`UC-603` 备选流 2a） | `OPERATOR` | `{ "archiveIdA": 108, "archiveIdB": 12 }` | `403`, `2003` |
 
-- 上下架、改价与供应维护：H5 和微信小程序统一发送 `POST`，后端兼容 `PATCH`。普通限时起止按 `yyyy-MM-dd HH:mm:ss` 传递。
+- 上下架、改价与供应维护：H5 和微信小程序统一发送 `POST`，后端兼容 `PATCH`。普通限时起止按 `yyyy-MM-dd HH:mm:ss` 传递。不存在的日历日期返回 `400`，起止倒挂返回 `400 / 2005`。
+- 档口停用后，档口员工和食堂管理员对该档口菜品的新增、上下架、改价和供应状态写入均返回 `403`。管理查询仍可用，食堂管理员可先重新启用档口。
 - 搜索的价格上下限均以非负整数分传递，包含边界，可单独传入；上下限倒挂时返回 `400`。排序默认 `RELEVANCE`，`PRICE_ASC` 在同一供应分组内按价格升序。
 - 当前 P2 实现提供食堂、档口、菜品目录与维护。搜索与详情可展示服务端返回的档案级 `avgScores`，详情通过 P3 的公开评价端点分页加载该档口的评价。评分及评价的真实数据待 P3 联调，`wantVoteCount` 待 P4 联调。P3 可通过 `DishService.requireListed(stallDishId)` 取得仍对外可见的菜品及其档案、档口和食堂 ID。
 - 食堂详情返回 `{ canteen, stalls, categories, priceBands }`；菜品新上架成功返回档口菜品 ID。

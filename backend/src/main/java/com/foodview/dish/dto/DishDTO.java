@@ -1,6 +1,7 @@
 package com.foodview.dish.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.OptBoolean;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotNull;
@@ -50,8 +51,8 @@ public final class DishDTO {
 
     public record Supply(
             @NotNull SupplyStatus supplyStatus,
-            @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime limitedStartAt,
-            @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") LocalDateTime limitedEndAt
+            @JsonFormat(pattern = "uuuu-MM-dd HH:mm:ss", lenient = OptBoolean.FALSE) LocalDateTime limitedStartAt,
+            @JsonFormat(pattern = "uuuu-MM-dd HH:mm:ss", lenient = OptBoolean.FALSE) LocalDateTime limitedEndAt
     ) {
     }
 

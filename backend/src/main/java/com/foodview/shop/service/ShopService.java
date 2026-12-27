@@ -66,6 +66,18 @@ public class ShopService {
         }
     }
 
+    public void lockActiveStall(Long canteenId, Long stallId) {
+        lockCanteen(canteenId);
+        // A locking read observes a concurrent disable even after an earlier consistent read.
+        var status = stalls.findStatusForUpdate(stallId);
+        if (status == null) {
+            throw new BizException(ErrorCode.STALL_NOT_FOUND);
+        }
+        if (!StallDTO.Status.ACTIVE.name().equals(status)) {
+            throw new BizException(ErrorCode.FORBIDDEN, "档口已停用，请由食堂管理员重新启用后再维护菜品");
+        }
+    }
+
     public void refreshPriceRange(Long canteenId) {
         canteens.refreshPriceRange(canteenId);
     }

@@ -12,9 +12,12 @@ import com.foodview.shop.controller.ShopController;
 import com.foodview.shop.service.ShopService;
 import com.foodview.shop.vo.ShopVO;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.TestPropertySource;
@@ -27,11 +30,13 @@ import java.util.List;
 
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -132,6 +137,41 @@ class DishControllerTest {
                         .contentType(MediaType.APPLICATION_JSON).content(body.replace("13:00:00", "10:00:00")).with(staff))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(2005));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"POST", "PATCH"})
+    void rejectsNonLeapDatesBeforeWriting(String method) throws Exception {
+        var staff = jwt().jwt(token -> token.subject("5").jti("session"))
+                .authorities(new SimpleGrantedAuthority("ROLE_STALL_STAFF"));
+        String body = """
+                {"supplyStatus":"REGULAR_LIMITED","limitedStartAt":"2027-02-29 11:00:00",
+                 "limitedEndAt":"2027-02-29 13:00:00"}
+                """;
+
+        mvc.perform(request(HttpMethod.valueOf(method), "/staff/stall-dishes/11/supply")
+                        .contentType(MediaType.APPLICATION_JSON).content(body).with(staff))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+        verifyNoInteractions(dishes);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"POST", "PATCH"})
+    void acceptsARealLeapDayWithoutChangingTheTimes(String method) throws Exception {
+        var staff = jwt().jwt(token -> token.subject("5").jti("session"))
+                .authorities(new SimpleGrantedAuthority("ROLE_STALL_STAFF"));
+        String body = """
+                {"supplyStatus":"REGULAR_LIMITED","limitedStartAt":"2028-02-29 11:00:00",
+                 "limitedEndAt":"2028-02-29 13:00:00"}
+                """;
+
+        mvc.perform(request(HttpMethod.valueOf(method), "/staff/stall-dishes/11/supply")
+                        .contentType(MediaType.APPLICATION_JSON).content(body).with(staff))
+                .andExpect(status().isOk());
+
+        verify(dishes).updateSupply(5L, "session", 11L, new DishDTO.Supply(DishDTO.SupplyStatus.REGULAR_LIMITED,
+                LocalDateTime.of(2028, 2, 29, 11, 0), LocalDateTime.of(2028, 2, 29, 13, 0)));
     }
 
     @Test

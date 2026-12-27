@@ -81,7 +81,7 @@ public class DishService {
     public Long create(Long operatorId, String jti, Long stallId, DishDTO.Create dto) {
         var stall = shops.requireStall(stallId);
         dataScope.assertCanteenAccess(operatorId, jti, stall.canteenId());
-        shops.lockCanteen(stall.canteenId());
+        shops.lockActiveStall(stall.canteenId(), stall.id());
         var dish = new StallDishEntity();
         dish.setStallId(stallId);
         dish.setDishArchiveId(resolveArchive(dto));
@@ -101,7 +101,7 @@ public class DishService {
     public void updateListing(Long operatorId, String jti, Long id, DishDTO.Listing dto) {
         var stall = shops.requireStall(requireStoredDish(id).getStallId());
         dataScope.assertCanteenAccess(operatorId, jti, stall.canteenId());
-        shops.lockCanteen(stall.canteenId());
+        shops.lockActiveStall(stall.canteenId(), stall.id());
         var dish = lockDish(id);
         String listingStatus = dto.listingStatus().name();
         if (listingStatus.equals(dish.getListingStatus())) {
@@ -121,7 +121,7 @@ public class DishService {
         }
         var stall = shops.requireStall(requireStoredDish(id).getStallId());
         dataScope.assertStallAccess(operatorId, jti, stall.id(), stall.canteenId());
-        shops.lockCanteen(stall.canteenId());
+        shops.lockActiveStall(stall.canteenId(), stall.id());
         var dish = lockDish(id);
         requireListedForWrite(dish);
         requireRegular(dish);
@@ -133,7 +133,7 @@ public class DishService {
     public void updatePrice(Long operatorId, String jti, Long id, DishDTO.Price dto) {
         var stall = shops.requireStall(requireStoredDish(id).getStallId());
         dataScope.assertStallAccess(operatorId, jti, stall.id(), stall.canteenId());
-        shops.lockCanteen(stall.canteenId());
+        shops.lockActiveStall(stall.canteenId(), stall.id());
         var dish = lockDish(id);
         requireListedForWrite(dish);
         int newPriceCents = dto.newPriceCents().intValueExact();

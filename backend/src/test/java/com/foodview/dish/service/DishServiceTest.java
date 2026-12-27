@@ -118,7 +118,7 @@ class DishServiceTest {
         var history = ArgumentCaptor.forClass(PriceHistoryEntity.class);
         var sequence = inOrder(dataScope, shops, dishes, prices);
         sequence.verify(dataScope).assertStallAccess(5L, "session", 7L, 3L);
-        sequence.verify(shops).lockCanteen(3L);
+        sequence.verify(shops).lockActiveStall(3L, 7L);
         sequence.verify(dishes).findForUpdate(11L);
         sequence.verify(dishes).update(any());
         sequence.verify(prices).insert(history.capture());
@@ -150,7 +150,7 @@ class DishServiceTest {
                 () -> service.updatePrice(9L, "session", 11L, new DishDTO.Price(BigDecimal.valueOf(1650))));
 
         assertEquals(ErrorCode.DATA_SCOPE_FORBIDDEN, error.getErrorCode());
-        verify(shops, never()).lockCanteen(3L);
+        verify(shops, never()).lockActiveStall(3L, 7L);
         verify(dishes, never()).update(any());
         verifyNoInteractions(prices);
     }
@@ -165,6 +165,34 @@ class DishServiceTest {
 
         assertEquals(ErrorCode.INVALID_SUPPLY_TIME_RANGE, error.getErrorCode());
         verify(dishes, never()).update(any());
+    }
+
+    @Test
+    void disabledStallBlocksAllDishWritesBeforeMutatingAnything() {
+        prepareDish(1500, 1500);
+        doThrow(new BizException(ErrorCode.FORBIDDEN)).when(shops).lockActiveStall(3L, 7L);
+
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(BizException.class,
+                () -> service.updatePrice(5L, "session", 11L, new DishDTO.Price(BigDecimal.valueOf(1650))))
+                .getErrorCode());
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(BizException.class,
+                () -> service.updateSupply(5L, "session", 11L,
+                        new DishDTO.Supply(DishDTO.SupplyStatus.SOLD_OUT, null, null)))
+                .getErrorCode());
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(BizException.class,
+                () -> service.updateListing(6L, "session", 11L,
+                        new DishDTO.Listing(DishDTO.ListingStatus.OFF_SHELF)))
+                .getErrorCode());
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(BizException.class,
+                () -> service.create(6L, "session", 7L,
+                        new DishDTO.Create(null, "盖饭", "米饭", null, BigDecimal.valueOf(1500))))
+                .getErrorCode());
+
+        verify(dishes, never()).findForUpdate(11L);
+        verify(dishes, never()).update(any());
+        verify(dishes, never()).insert(any(StallDishEntity.class));
+        verify(shops, never()).refreshPriceRange(3L);
+        verifyNoInteractions(archives, prices);
     }
 
     @Test
