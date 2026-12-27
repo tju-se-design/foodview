@@ -104,11 +104,15 @@ class PermissionMatrixIT {
     }
 
     private String session(long id, AccountRole role) {
+        return session(id, role, "H5");
+    }
+
+    private String session(long id, AccountRole role, String clientType) {
         var issued = jwt.issueToken(id, role);
         db.update("""
                 INSERT INTO user_session(account_id,jti,client_type,issued_at,expired_at)
-                VALUES (?,?,'H5',?,?)
-                """, id, issued.jti(), issued.issuedAt(), issued.expiredAt());
+                VALUES (?,?,?,?,?)
+                """, id, issued.jti(), clientType, issued.issuedAt(), issued.expiredAt());
         return "Bearer " + issued.token();
     }
 
@@ -181,6 +185,32 @@ class PermissionMatrixIT {
         for (String path : List.of("/admin/accounts", "/ops/proposals/1/audit")) {
             expect(as(actor, json(path, "{")), denied, denied);
         }
+    }
+
+    @Test
+    void sec12ReadStateIsSharedAcrossClientsButPrivateToTheRecipient() throws Exception {
+        db.update("INSERT INTO account(id,account_type,role,nickname) VALUES (41,'STUDENT','STUDENT','recipient')");
+        String h5 = session(41, AccountRole.STUDENT);
+        String mini = session(41, AccountRole.STUDENT, "MP_WEIXIN");
+        notifications.notify(41L, null, NotificationBizType.TICKET_REPLIED, "reply", "private");
+        int id = number("SELECT id FROM notification WHERE receiver_id=41");
+        String mark = "/notifications/" + id + "/read";
+
+        expect(as(Actor.PEER, post(mark)), 403, 403);
+        JsonNode unread = data(get("/notifications").param("isRead", "false").header("Authorization", h5));
+        assertEquals(1, unread.path("total").asInt());
+        assertEquals(1, unread.path("unreadCount").asInt());
+        assertEquals(id, unread.path("records").get(0).path("id").asInt());
+
+        expect(post(mark).header("Authorization", mini), 200, 0);
+        expect(post(mark).header("Authorization", h5), 200, 0);
+        JsonNode after = data(get("/notifications").param("isRead", "false").header("Authorization", h5));
+        assertEquals(0, after.path("total").asInt(-1));
+        assertEquals(0, after.path("unreadCount").asInt(-1));
+        assertTrue(after.path("records").isArray() && after.path("records").isEmpty());
+        JsonNode read = data(get("/notifications").param("isRead", "true").header("Authorization", mini));
+        assertEquals(id, read.path("records").get(0).path("id").asInt());
+        assertEquals(1, number("SELECT COUNT(*) FROM notification WHERE receiver_id=41 AND is_read=1"));
     }
 
     @Test
@@ -296,11 +326,25 @@ class PermissionMatrixIT {
 
     @Test
     @EnabledIf("hasReview")
-    void proposalAuditAndNotificationCommitTogetherEvenUnderContention() throws Exception {
+    void staleOperatorSessionCannotAuditOrNotifyAfterRoleChange() throws Exception {
+        prepareProposal(32);
+        db.update("INSERT INTO account(id,account_type,role,nickname) VALUES (42,'INTERNAL','OPERATOR','reviewer')");
+        String old = session(42, AccountRole.OPERATOR);
+        db.update("UPDATE account SET role='SCHOOL_ADMIN' WHERE id=42");
+        int before = number("SELECT COUNT(*) FROM notification WHERE receiver_id=11");
+        expect(json("/ops/proposals/32/audit", "{\"decision\":\"APPROVED\"}").header("Authorization", old), 403, 403);
+        assertEquals(1, number("""
+                SELECT COUNT(*) FROM dish_proposal WHERE id=32 AND review_status='PENDING'
+                AND auditor_id IS NULL AND audited_at IS NULL
+                """));
+        assertEquals(before, number("SELECT COUNT(*) FROM notification WHERE receiver_id=11"));
+    }
+
+    private void prepareProposal(long id) {
         // Before V5 exists this tests the mapper contract only, never a replacement migration.
         if (number("SELECT COUNT(*) FROM flyway_schema_history WHERE version='5'") == 0) {
             db.execute("""
-                    CREATE TABLE dish_proposal (
+                    CREATE TABLE IF NOT EXISTS dish_proposal (
                         id BIGINT PRIMARY KEY, student_id BIGINT NOT NULL, expected_stall_id BIGINT,
                         proposed_name VARCHAR(64), description VARCHAR(500), review_status VARCHAR(16),
                         reject_reason VARCHAR(500), auditor_id BIGINT, audited_at DATETIME,
@@ -310,8 +354,14 @@ class PermissionMatrixIT {
         }
         db.update("""
                 INSERT INTO dish_proposal(id,student_id,proposed_name,description,review_status)
-                VALUES (31,11,'Rice','Test','PENDING')
-                """);
+                VALUES (?,11,'Rice','Test','PENDING')
+                """, id);
+    }
+
+    @Test
+    @EnabledIf("hasReview")
+    void proposalAuditAndNotificationCommitTogetherEvenUnderContention() throws Exception {
+        prepareProposal(31);
         String path = "/ops/proposals/31/audit";
         String body = "{\"decision\":\"REJECTED\",\"rejectReason\":\"重复\"}";
         String count = "SELECT COUNT(*) FROM notification WHERE receiver_id=11 AND biz_type='PROPOSAL_AUDITED'";
