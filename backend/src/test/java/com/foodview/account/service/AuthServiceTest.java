@@ -247,6 +247,10 @@ class AuthServiceTest {
         stubIssueToken(20L, AccountRole.CANTEEN_ADMIN, "jwt-admin-20");
         LoginVO ok = authService.internalLogin(new InternalLoginDTO("canteen1_admin", "InitPass#2026"));
         assertEquals("jwt-admin-20", ok.token());
+        authService.internalLogin(new InternalLoginDTO("canteen1_admin", "InitPass#2026",
+                InternalLoginDTO.ClientType.MP_WEIXIN));
+        verify(userSessionMapper).insert(org.mockito.ArgumentMatchers.argThat(
+                (UserSessionEntity saved) -> "MP_WEIXIN".equals(saved.getClientType())));
     }
 
     @Test

@@ -65,11 +65,13 @@ const readingIds = new Set<number>();
 const confirmedReadIds = new Set<number>();
 let activeToken = authStore.token;
 let activeLoadSeq = 0;
+let countSeq = 0;
 
 const hasMore = computed(() => records.value.length < total.value);
 
 function resetState(nextToken = "") {
   activeLoadSeq += 1;
+  countSeq += 1;
   loading.value = false;
   records.value = [];
   unreadCount.value = 0;
@@ -103,16 +105,15 @@ async function loadPage(page: number, append: boolean) {
   }
   syncSession(requestToken);
   const loadSeq = ++activeLoadSeq;
+  countSeq += 1;
   loading.value = true;
   try {
     const res = await getNotifications({ page, size: PAGE_SIZE });
     if (authStore.token !== requestToken || activeToken !== requestToken || loadSeq !== activeLoadSeq) {
       return;
     }
-    let staleUnreadAdjust = 0;
     const normalized = res.records.map((record) => {
       if (!record.isRead && confirmedReadIds.has(record.id)) {
-        staleUnreadAdjust += 1;
         return { ...record, isRead: true };
       }
       return record;
@@ -125,7 +126,7 @@ async function loadPage(page: number, append: boolean) {
     }
     total.value = res.total;
     currentPage.value = res.page;
-    unreadCount.value = Math.max(0, res.unreadCount - staleUnreadAdjust);
+    unreadCount.value = res.unreadCount;
   } catch (err) {
     if (authStore.token === requestToken && activeToken === requestToken && loadSeq === activeLoadSeq) {
       uni.showToast({ title: (err as Error).message || "加载通知失败", icon: "none" });
@@ -159,23 +160,25 @@ async function handleRead(item: NotificationItem) {
     if (authStore.token !== requestToken || activeToken !== requestToken) {
       return;
     }
-    const alreadyConfirmed = confirmedReadIds.has(item.id);
     confirmedReadIds.add(item.id);
-    // 始终按 ID 查找当前列表中的最新对象，避免列表先返回替换对象引用后漏改
     const target = records.value.find((record) => record.id === item.id);
-    if (target && !target.isRead) {
-      target.isRead = true;
-      if (!alreadyConfirmed) {
-        unreadCount.value = Math.max(0, unreadCount.value - 1);
-      }
-    } else if (!target && !item.isRead && !alreadyConfirmed) {
-      unreadCount.value = Math.max(0, unreadCount.value - 1);
-    }
-    // 若标读完成时存在更早发出的在途列表查询，立即令旧查询失效并按最新服务端状态重拉
+    if (target) target.isRead = true;
+
+    // 标读接口幂等，其他设备可能已标读。只采用服务端计数，不能再减一。
     if (loading.value) {
-      activeLoadSeq += 1;
-      loading.value = false;
-      void loadPage(1, false);
+      await loadPage(1, false);
+    } else {
+      const seq = ++countSeq;
+      try {
+        const latest = await getNotifications({ page: 1, size: 1 });
+        if (seq === countSeq && authStore.token === requestToken) {
+          unreadCount.value = latest.unreadCount;
+        }
+      } catch {
+        if (seq === countSeq && authStore.token === requestToken) {
+          uni.showToast({ title: "已标读，未读数刷新失败", icon: "none" });
+        }
+      }
     }
   } catch (err) {
     if (authStore.token === requestToken && activeToken === requestToken) {

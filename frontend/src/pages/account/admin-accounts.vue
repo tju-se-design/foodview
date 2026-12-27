@@ -2,7 +2,7 @@
   <view class="page">
     <view class="card">
       <text class="title">内部账号分配（平台运营）</text>
-      <text class="subtitle">仅平台运营可创建或停用内部账号，不支持自注册</text>
+      <text class="subtitle">仅平台运营可创建或停用内部账号。请在记录初始密码后再离开，未收到密码时请核实账号状态，勿重复创建。</text>
 
       <view v-if="authStore.role !== 'OPERATOR'" class="warn">
         <text>当前账号角色为 {{ authStore.role }}，无权访问内部账号管理。</text>
@@ -10,7 +10,6 @@
 
       <view v-else class="form">
         <input v-model="form.username" class="input" placeholder="用户名（3~64位）" />
-        <input v-model="form.initPassword" class="input" password placeholder="初始密码（8~64位）" />
         <input v-model="form.nickname" class="input" placeholder="显示昵称" />
 
         <picker :range="roleLabels" :value="roleIndex" @change="onRoleChange">
@@ -32,7 +31,7 @@
           placeholder="绑定档口 ID（必填）"
         />
 
-        <button class="btn-primary" :loading="submitting" @click="handleCreate">创建内部账号</button>
+        <button class="btn-primary" :disabled="submitting" :loading="submitting" @click="handleCreate">创建内部账号</button>
 
         <view v-if="lastCreated" class="result-box">
           <text class="result-title">已创建账号 #{{ lastCreated.id }}（{{ lastCreated.username }}）</text>
@@ -60,7 +59,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
+import { onShow, onHide, onUnload } from "@dcloudio/uni-app";
 import { createInternalAccount, updateAccountStatus } from "@/api/adminAccount";
 import type { AccountInfo, AccountRole } from "@/api/auth";
 import { useAuthStore } from "@/stores/auth";
@@ -68,6 +68,39 @@ import { useAuthStore } from "@/stores/auth";
 type InternalRole = Exclude<AccountRole, "STUDENT">;
 
 const authStore = useAuthStore();
+let pageVisible = true;
+let sessionEpoch = 0;
+// Keep the one-time response out of reactive state, storage and the account card.
+let pendingNotice: { token: string; title: string; content: string } | null = null;
+
+function showPendingNotice() {
+  if (!pageVisible || !pendingNotice) return;
+  const notice = pendingNotice;
+  pendingNotice = null;
+  if (notice.token !== authStore.token) return;
+  uni.showModal({
+    title: notice.title,
+    content: notice.content,
+    showCancel: false,
+    confirmText: "我知道了",
+    fail: () => {
+      if (authStore.token === notice.token) {
+        uni.showToast({ title: "请核实建号结果，未取得凭据请联系管理员", icon: "none" });
+      }
+    },
+  });
+}
+
+onShow(() => {
+  pageVisible = true;
+  showPendingNotice();
+});
+onHide(() => { pageVisible = false; });
+onUnload(() => {
+  pageVisible = false;
+  sessionEpoch += 1;
+  pendingNotice = null;
+});
 const roleValues: InternalRole[] = ["STALL_STAFF", "CANTEEN_ADMIN", "SCHOOL_ADMIN", "OPERATOR"];
 const roleLabels = ["档口员工", "食堂管理员", "校方管理员", "平台运营"];
 const roleIndex = ref(0);
@@ -75,7 +108,6 @@ const selectedRole = computed<InternalRole>(() => roleValues[roleIndex.value]);
 
 const form = reactive({
   username: "",
-  initPassword: "",
   nickname: "",
 });
 const canteenIdText = ref("");
@@ -85,13 +117,30 @@ const submitting = ref(false);
 const statusUpdating = ref(false);
 const lastCreated = ref<AccountInfo | null>(null);
 
+watch(
+  () => authStore.token,
+  () => {
+    sessionEpoch += 1;
+    pendingNotice = null;
+    submitting.value = false;
+    statusUpdating.value = false;
+    lastCreated.value = null;
+    manageAccountIdText.value = "";
+    form.username = "";
+    form.nickname = "";
+    canteenIdText.value = "";
+    stallIdText.value = "";
+  },
+  { flush: "sync" },
+);
+
 function parsePositiveInt(raw: string): number | null {
   const trimmed = raw.trim();
   if (!trimmed) {
     return null;
   }
   const value = Number(trimmed);
-  return Number.isInteger(value) && value > 0 ? value : Number.NaN;
+  return Number.isSafeInteger(value) && value > 0 ? value : Number.NaN;
 }
 
 function onRoleChange(event: { detail: { value: string | number } }) {
@@ -99,6 +148,9 @@ function onRoleChange(event: { detail: { value: string | number } }) {
 }
 
 async function handleCreate() {
+  if (!pageVisible || submitting.value || pendingNotice || !authStore.token) return;
+  const epoch = sessionEpoch;
+  const requestToken = authStore.token;
   const needCanteen = selectedRole.value === "STALL_STAFF" || selectedRole.value === "CANTEEN_ADMIN";
   const needStall = selectedRole.value === "STALL_STAFF";
   const canteenId = needCanteen ? parsePositiveInt(canteenIdText.value) : null;
@@ -114,53 +166,75 @@ async function handleCreate() {
 
   submitting.value = true;
   try {
-    const created = await createInternalAccount({
+    const { initialPassword, ...created } = await createInternalAccount({
       username: form.username.trim(),
-      initPassword: form.initPassword,
       nickname: form.nickname.trim(),
       role: selectedRole.value,
       boundCanteenId: canteenId,
       boundStallId: stallId,
     });
+    if (epoch !== sessionEpoch || requestToken !== authStore.token) return;
     lastCreated.value = created;
-    uni.showToast({ title: "创建成功", icon: "success" });
+    if (!initialPassword) throw new Error("未收到初始密码");
+    pendingNotice = {
+      token: requestToken,
+      title: "初始密码仅显示一次",
+      content: "账号 " + created.username + " 的初始密码为 " + initialPassword + "。请安全交付本人并提醒其首次登录改密。",
+    };
+    showPendingNotice();
   } catch (err) {
-    uni.showToast({ title: (err as Error).message || "创建失败", icon: "none" });
+    if (epoch !== sessionEpoch || requestToken !== authStore.token) return;
+    const status = (err as { httpStatus?: number }).httpStatus;
+    if (status && status >= 400 && status < 500) {
+      uni.showToast({ title: (err as Error).message || "创建失败", icon: "none" });
+    } else {
+      pendingNotice = {
+        token: requestToken,
+        title: "请核实建号结果",
+        content: "未收到完整响应，请勿重复创建。请联系管理员核实账号状态，未取得初始密码时先停用该账号。",
+      };
+      showPendingNotice();
+    }
   } finally {
-    submitting.value = false;
+    if (epoch === sessionEpoch) submitting.value = false;
   }
 }
 
 async function handleManageStatus(targetStatus: "ACTIVE" | "DISABLED") {
+  if (statusUpdating.value) return;
   const accountId = parsePositiveInt(manageAccountIdText.value);
   if (!accountId || Number.isNaN(accountId)) {
     uni.showToast({ title: "请填写有效的正整数账号 ID", icon: "none" });
     return;
   }
-  statusUpdating.value = true;
-  try {
-    const updated = await updateAccountStatus(accountId, targetStatus);
-    if (lastCreated.value && lastCreated.value.id === updated.id) {
-      lastCreated.value = updated;
-    }
-    uni.showToast({ title: `账号 #${updated.id} 已切换为 ${updated.status}`, icon: "success" });
-  } catch (err) {
-    uni.showToast({ title: (err as Error).message || "操作失败", icon: "none" });
-  } finally {
-    statusUpdating.value = false;
-  }
+  await applyStatus(accountId, targetStatus);
 }
 
 async function toggleStatus() {
-  if (!lastCreated.value) {
-    return;
-  }
-  const nextStatus = lastCreated.value.status === "ACTIVE" ? "DISABLED" : "ACTIVE";
+  const account = lastCreated.value;
+  if (!account) return;
+  await applyStatus(account.id, account.status === "ACTIVE" ? "DISABLED" : "ACTIVE");
+}
+
+async function applyStatus(accountId: number, targetStatus: "ACTIVE" | "DISABLED") {
+  if (!authStore.token || statusUpdating.value) return;
+  const epoch = sessionEpoch;
+  statusUpdating.value = true;
   try {
-    lastCreated.value = await updateAccountStatus(lastCreated.value.id, nextStatus);
-    uni.showToast({ title: `已切换为 ${nextStatus}`, icon: "success" });
+    const updated = await updateAccountStatus(accountId, targetStatus);
+    if (epoch !== sessionEpoch) return;
+    if (updated.id !== accountId) {
+      uni.showToast({ title: "账号信息不匹配，请核实状态", icon: "none" });
+      return;
+    }
+    if (lastCreated.value?.id === accountId) lastCreated.value = updated;
+    uni.showToast({ title: "账号 #" + accountId + " 已切换为 " + updated.status, icon: "success" });
   } catch (err) {
-    uni.showToast({ title: (err as Error).message || "操作失败", icon: "none" });
+    if (epoch === sessionEpoch) {
+      uni.showToast({ title: (err as Error).message || "操作失败", icon: "none" });
+    }
+  } finally {
+    if (epoch === sessionEpoch) statusUpdating.value = false;
   }
 }
 </script>
