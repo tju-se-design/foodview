@@ -49,10 +49,11 @@ class ProposalReviewServiceTest {
                 "新品建议「番茄牛腩」已通过", "你的新品建议已通过审核。");
     }
 
-    @Test
-    void rejectionStoresAndSendsTrimmedReason() {
+    @ParameterizedTest
+    @ValueSource(strings = {"菜", "🍜"})
+    void rejectionStoresAndSendsTrimmedReasonAtCodePointLimit(String lastCharacter) {
         existingProposal();
-        String reason = "菜".repeat(500);
+        String reason = "菜".repeat(499) + lastCharacter;
         when(proposals.auditPending(42L, 7L, "REJECTED", reason)).thenReturn(1);
         service.audit(7L, "session", 42L, REJECTED, " " + reason + " ");
         verify(notifications).notify(12L, null, NotificationBizType.PROPOSAL_AUDITED,
@@ -67,9 +68,10 @@ class ProposalReviewServiceTest {
         verifyNoInteractions(proposals);
     }
 
-    @Test
-    void rejectsOversizedReason() {
-        assertFailure(REJECTED, "菜".repeat(501), ErrorCode.INVALID_PARAM);
+    @ParameterizedTest
+    @ValueSource(strings = {"菜", "🍜"})
+    void rejectsOversizedReason(String lastCharacter) {
+        assertFailure(REJECTED, "菜".repeat(500) + lastCharacter, ErrorCode.INVALID_PARAM);
         verifyNoInteractions(proposals);
     }
 

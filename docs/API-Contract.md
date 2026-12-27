@@ -4,7 +4,7 @@
 | --- | --- |
 | **文档编号** | `FV-API-001` |
 | **版本号** | `v1.0` |
-| **状态** | 草稿（账号域实现见 §3.1，验证范围见 §5） |
+| **状态** | 草稿（账号与通知见 §3.1，新品建议审核见 §3.5，验证范围见 §5） |
 | **依据基线** | `docs/SRS.md`（`FV-SRS-001 v1.0`）、`docs/Software-Design-Specification.md`（`FV-SDS-001`）、`docs/PLAN.md`、`CONVENTION.md` |
 | **关联文档** | [ADR-001 架构决策记录](ADR.md) · [概要设计规约](Software-Design-Specification.md) |
 
@@ -68,7 +68,7 @@
 | `404 Not Found` | 资源不存在 | 路由未匹配、目标食堂/菜品/评价/问题条目不存在 |
 | `409 Conflict` | 业务冲突 | 用户名重复（`1005`）、同日重复评价、重复投票/举报、问题条目乐观锁并发冲突、状态机非法流转 |
 | `500 Internal Server Error` | 服务异常 | 未预期内部异常（响应脱敏，不返回堆栈） |
-| `501 Not Implemented` | 能力未启用 | 依赖未选型外部能力且尚未开启的 P1 预留端点（如 `FR-218` 附图上传预签名） |
+| `501 Not Implemented` | 功能暂未启用 | 依赖表尚未就绪（如建号所需的食堂、档口表或审核所需的 `dish_proposal` 表），或预留功能尚未启用（如 `FR-218` 附图上传预签名） |
 | `502 Bad Gateway` | 上游外部服务异常 | 微信 `jscode2session` 认证接口失败、超时或上游异常（`1001 WECHAT_LOGIN_FAILED`） |
 
 > **HTTP 状态码与四位业务码映射说明**：P1 已在 `ErrorCode` 中拆出独立的 `httpStatus`（标准三位 HTTP 状态码）与业务 `code`（四位号段）两个字段，`GlobalExceptionHandler#handleBiz` 分别写入 HTTP 响应状态与响应体 `code`，确保协议状态与业务码解耦（衔接 Issue #18）。
@@ -78,19 +78,19 @@
 | 码段 | 所属模块 | 典型错误码与枚举名 | 实现状态 |
 | --- | --- | --- | --- |
 | `0` | 通用 | `0` 成功 | 已实现（`ApiResponse`） |
-| `400 / 404 / 500` | `common/` | `INVALID_PARAM(400)`、`NOT_FOUND(404)`、`INTERNAL_ERROR(500)` | 已实现（`ErrorCode.java`） |
+| `400 / 404 / 500 / 501` | `common/` | `INVALID_PARAM(400)`、`NOT_FOUND(404)`、`INTERNAL_ERROR(500)`、`NOT_IMPLEMENTED(501)` | 已实现（`ErrorCode.java`） |
 | `401 / 403 / 409` | `common/` | `UNAUTHORIZED(401)`、`FORBIDDEN(403)`、`CONFLICT(409)` | 已实现（`ErrorCode.java`） |
 | `1001 ~ 1999` | `account/`（P1） | `1001 WECHAT_LOGIN_FAILED`（502）、`1002 INVALID_CREDENTIALS`（401）、`1003 ACCOUNT_DISABLED`（403）、`1004 MUST_CHANGE_PASSWORD`（403）、`1005 USERNAME_ALREADY_EXISTS`（409）、`1006 DATA_SCOPE_FORBIDDEN`（403） | 已实现（`ErrorCode.java`） |
 | `2001 ~ 2999` | `dish/` & `shop/`（P2） | `2001 CANTEEN_NOT_FOUND`、`2002 STALL_NOT_FOUND`、`2003 DISH_NOT_FOUND`、`2004 STALL_DISH_DUPLICATE`、`2005 INVALID_SUPPLY_TIME_RANGE`、`2006 ARCHIVE_ALREADY_MERGED` | 待实现 |
 | `3001 ~ 3999` | `feedback/`（P3） | `3001 REVIEW_ALREADY_EXISTS_TODAY`、`3002 REVIEW_EDIT_FORBIDDEN`、`3003 TICKET_STATE_INVALID`、`3004 TICKET_CONFLICT`（乐观锁/已被他人受理）、`3005 REJECT_REASON_REQUIRED`、`3006 TICKET_NOT_OVERDUE`、`3007 REPORT_DUPLICATE` | 待实现 |
-| `4001 ~ 4999` | `cocreation/`（P4） | `4001 WANT_VOTE_ALREADY_EXISTS`、`4002 PROPOSAL_NOT_APPROVED`、`4003 TRIAL_DURATION_INVALID`（非 1~14 天）、`4004 TRIAL_ALREADY_IN_PROGRESS`、`4005 TRIAL_FEEDBACK_DUPLICATE`、`4006 TRIAL_STATE_INVALID` | 待实现 |
+| `4001 ~ 4999` | `cocreation/`（P4） | `4001 WANT_VOTE_ALREADY_EXISTS`、`4002 PROPOSAL_NOT_APPROVED`、`4003 TRIAL_DURATION_INVALID`（不足 24 小时或超过 336 小时）、`4004 TRIAL_ALREADY_IN_PROGRESS`、`4005 TRIAL_FEEDBACK_DUPLICATE`、`4006 TRIAL_STATE_INVALID` | `4003` 已实现，其余待实现 |
 | `5001 ~ 5999` | `analytics/`（P5） | `5001 INVALID_TIME_GRANULARITY`、`5002 EXPORT_ROW_LIMIT_EXCEEDED` | 待实现 |
 
 ---
 
 ## 2. 已实现骨架接口（当前代码现状）
 
-截至当前基线，后端代码仓库仅落地 2 个基础设施接口，其余业务域接口均处于契约设计阶段。
+本节列出两个基础设施接口。业务接口及其实现进度见 §3 和 §5.4。
 
 | 方法 | 路径 | 功能 | 鉴权 | 后端类 | 前端调用 | 实测状态 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -113,7 +113,7 @@
 
 ## 3. 业务模块 API 契约
 
-> §3.1 按本分支账号实现编写。其他模块的规划与交付进度分别核对 §4 和对应实现分支。
+> §3.1 的账号与通知接口和 §3.5 的新品建议审核接口已有后端实现。其余业务接口为规划契约，前后端接入情况见 §4，验证进度见 §5.4。
 
 ### 3.1 账号、认证与站内通知（P1：`account/`，对应 `FR-611 ~ FR-613`，基础功能见 #24）
 
@@ -326,19 +326,29 @@
 | `DELETE` | `/api/dishes/{archiveId}/want-vote` | 学生撤销本人的想尝票 | `STUDENT` | Path: `archiveId` | `401`, `404` |
 | `POST` | `/api/proposals` | 学生提交新品建议（进入 `PENDING` 待运营审核） | `STUDENT` | `{ "proposedName": "番茄肥牛米线", "expectedStallId": 5, "description": "..." }` | `400`, `401` |
 | `GET` | `/api/proposals` | 分页查看已审核通过的新品建议列表及票数 | `VISITOR`（全部） | Query: `page`, `size`, `sortBy` | — |
-| `POST` | `/api/ops/proposals/{id}/audit` | 平台运营审核待审新品建议，审核结果通过站内通知发给提交人 | `OPERATOR` | `{ "decision": "APPROVED", "rejectReason": null }` | `400`, `401`, `403`, `404`, `409`, `501` |
+| `POST` | `/api/ops/proposals/{id}/audit` | 审核新品建议并通知提交人 | `OPERATOR` | `{ "decision": "APPROVED" }` | `400`, `401`, `403`, `1003`, `1004`, `404`, `409`, `500`, `501` |
 | `PUT` | `/api/proposals/{id}/vote` | 学生给已通过的新品建议投票（与 `want_vote` 独立） | `STUDENT` | Path: `id` | `401`, `4002`, `409` |
 | `DELETE` | `/api/proposals/{id}/vote` | 学生撤销新品建议票 | `STUDENT` | Path: `id` | `401`, `404` |
-| `POST` | `/api/trials` | 食堂管理员为本食堂档口发起试供（起止 1~14 天，调 P2 置 `TRIAL_LIMITED`） | `CANTEEN_ADMIN` | `{ "stallDishId": 205, "startAt": "2026-04-25 10:30:00", "endAt": "2026-05-05 20:00:00", "description": "春季新品试供" }` | `403`, `1006`, `4003`, `4004` |
+| `POST` | `/api/trials` | 食堂管理员为本食堂档口发起试供（实际时长 24～336 小时，含两端，调 P2 置 `TRIAL_LIMITED`） | `CANTEEN_ADMIN` | `{ "stallDishId": 205, "startAt": "2026-04-25 10:30:00", "endAt": "2026-05-05 20:00:00", "description": "春季新品试供" }` | `403`, `1006`, `4003`, `4004` |
 | `POST` | `/api/trials/{id}/feedbacks` | 学生提交试供定向反馈（五维评分 + 是否希望转正） | `STUDENT` | `{ "tasteScore": 5, "priceScore": 4, "portionScore": 4, "supplyScore": 5, "hygieneScore": 5, "wantPromote": true, "comment": "希望常驻" }` | `400`, `401`, `4005`, `4006` |
 | `POST` | `/api/trials/{id}/end` | 食堂管理员提前结束试供（调 P2 下架本档口菜品并生成历史排名） | `CANTEEN_ADMIN` | `{ "reason": "食材备货提前售罄" }` | `403`, `1006`, `4006` |
 | `POST` | `/api/trials/{id}/promote` | 食堂管理员确认试供菜品转正（调 P2 恢复本档口常规在售；不转正时保持 `ENDED` 与下架状态，见 `UC-307` 备选流 2a；已明确选择“不转正”后能否再转正为 SRS 待决项） | `CANTEEN_ADMIN` | `{ "regularPriceCents": 1800 }` | `403`, `1006`, `4006` |
 | `GET` | `/api/co-creation/rankings` | 查看共创排名（按 `FR-324`：`tab=TRIAL_ENDED` 仅返回已结束试供的菜品排名，按档案想尝票优先、同票按该档案纳入排名的全部试供反馈五维均分；`tab=REGULAR_WANT` 单列常规在档菜品想尝票，二者不混排） | `VISITOR`（全部） | Query: `tab`（`TRIAL_ENDED`/`REGULAR_WANT`）, `canteenId`, `page`, `size` | `400` |
 
-**新品建议审核（UC-303）**
+**新品建议审核（FR-322，UC-303）**
 
-- 仅允许审核 `PENDING` 建议。通过时传 `APPROVED`，清空驳回理由，建议可公开展示和投票。驳回时传 `REJECTED`，`rejectReason` 去掉首尾空白后须为 1～500 个字符，否则返回 `400`。
-- 审核成功返回 `200`，响应体为 `{"code":0,"message":"ok","data":null}`。建议不存在返回 `404`，重复审核返回 `409`，不会重复通知。V5 尚未建表时返回 `501`。
+平台运营通过 `POST /api/ops/proposals/{id}/audit` 审核 `PENDING` 状态的建议。`id` 必须为正整数，`decision` 必填，只接受下表中的两个字符串值。
+
+| 操作 | 请求体示例 | 处理结果 |
+| --- | --- | --- |
+| 通过 | `{"decision":"APPROVED"}` | 状态改为 `APPROVED`，清空驳回理由。公开展示和投票由后续接口提供。 |
+| 驳回 | `{"decision":"REJECTED","rejectReason":"已有同类菜品"}` | 状态改为 `REJECTED`。驳回理由去掉首尾空白后须为 1～500 个 Unicode 码点，保存后通过站内通知发给提交人。 |
+
+- 审核成功返回 `200` 和 `{"code":0,"message":"ok","data":null}`。后端在同一事务中更新建议状态、记录审核人和审核时间，并向提交人发送一条 `PROPOSAL_AUDITED` 站内通知。通知写入发生数据库异常时返回 `500/500`，审核结果一并回滚。
+- 缺少有效令牌返回 `401/401`，非运营角色返回 `403/403`。请求参数校验通过后，服务端按 §3.1 复核账号与会话。账号停用返回 `403/1003`，会话过期或已吊销返回 `401/401`，首登未改密返回 `403/1004`。
+- 路径参数、审核决定或驳回理由不合法时返回 `400/400`。
+- 建议不存在返回 `404`。重复审核或并发审核时，只有首次更新生效，后续请求返回 `409`，不会重复发通知。
+- 查询建议时若尚未创建 `dish_proposal` 表，返回 `501/501`。该表由 V5 提供。
 
 ### 3.6 食堂与校方聚合数据（P5：`analytics/`，对应 `FR-431 ~ FR-433`）
 
@@ -359,8 +369,8 @@
 | --- | --- | --- | --- | --- |
 | `GET /api/ping` | `PingController.java` 已实现，返回 `{code:0, message:"ok", data:{status:"up"}}` | `src/api/ping.ts` 调用 `request<PingResult>("/ping")`，`pages/index/index.vue` 已消费 | `pom.xml` 未引入 `springdoc-openapi`，无自动生成 OpenAPI JSON | **前后端完全一致**；待引入 OpenAPI 后补齐自动文档。 |
 | `GET /api/actuator/health` | `application.yml` 已配置仅暴露 `health` | 前端不调用 | Actuator 端点不纳入业务 OpenAPI | **符合安全收敛规范**。 |
-| 统一信封与错误处理 | `ApiResponse` 已定义；`ErrorCode` 已拆分为 `httpStatus` 与业务 `code`（含 `400/401/403/404/409/500/501` 及 `1001~1006`）；`GlobalExceptionHandler` 已统一映射 `BizException`、参数校验、`MethodArgumentTypeMismatchException`、`NoResourceFoundException` 与 `500`；过滤器链 `401/403` 信封处理器已注册 | `src/request/index.ts` 已自动注入 `Authorization: Bearer <token>`，当前会话失效时清除 Token 并合并提示。HTTP 403 或 HTTP 401 且业务码为 `1002` 时保留会话，并在类型层限制仅使用 `uni.request` 原生支持的 HTTP 方法（不发送小程序不支持的 `PATCH`） | 未生成 | **P1 公共层与前后端已对齐**；后续由 P2–P5 在 `ErrorCode` 预留号段（`2xxx~5xxx`）追加各域业务码。 |
-| 6 大业务模块接口（共 55 个） | P1 账号与通知域 **9 个接口**及 `V2__account.sql` 已实现（账号域测试范围见 TEST-PLAN）；其余 P2–P5 46 个业务接口待实现 | P1 `src/api/{auth,notification,adminAccount}.ts`、`stores/auth.ts` 与 `pages/account/` 已实现；其余业务页面待实现 | `springdoc-openapi` 未接入 | **P1 已交付可联调**；P2–P5 46 个接口按 `docs/PLAN.md` 依赖顺序依次落地。 |
+| 统一信封与错误处理 | `ApiResponse` 已定义；`ErrorCode` 已拆分为 `httpStatus` 与业务 `code`（含 `400/401/403/404/409/500/501`、`1001~1006` 和 `4003`）；`GlobalExceptionHandler` 已统一映射 `BizException`、参数校验、`MethodArgumentTypeMismatchException`、`NoResourceFoundException` 与 `500`；过滤器链 `401/403` 信封处理器已注册 | `src/request/index.ts` 已自动注入 `Authorization: Bearer <token>`，当前会话失效时清除 Token 并合并提示。HTTP 403 或 HTTP 401 且业务码为 `1002` 时保留会话，并在类型层限制仅使用 `uni.request` 原生支持的 HTTP 方法（不发送小程序不支持的 `PATCH`） | 未生成 | **P1 公共层与前后端已对齐**；后续由 P2–P5 在 `ErrorCode` 预留号段（`2xxx~5xxx`）追加各域业务码。 |
+| 6 大业务模块接口（共 55 个） | 已实现 10 个，包括 P1 账号与通知 9 个、P4 新品建议审核 1 个。其余 45 个待实现。 | P1 `src/api/{auth,notification,adminAccount}.ts`、`stores/auth.ts` 与 `pages/account/` 已实现。P4 审核页面尚未接入。 | `springdoc-openapi` 未接入 | P1 已提供 `V2__account.sql`，账号测试范围见 `TEST-PLAN.md`。P4 审核依赖 V5 的 `dish_proposal` 表。 |
 
 ---
 
@@ -405,9 +415,10 @@ curl.exe -i -X POST http://localhost:8080/api/reviews -H "Content-Type: applicat
 
 - **骨架与账号域**包含 `GET /api/ping`、`GET /api/actuator/health` 和 §3.1 的 9 个业务接口。本分支的 `MockMvc` 用例覆盖账号请求校验、角色限制和错误信封。MySQL 8.4 上的 `AccountFlywayIT` 来自 [CI 分支 #28](https://github.com/tju-se-design/foodview/pull/28)，组合验证条件见 §5.1。
 - **双端验证**　[#24 评审记录](https://github.com/tju-se-design/foodview/pull/24) 对应原版模拟器流程。新版本在 H5 验证了登录返回、改密和一次性凭据弹窗。微信开发者工具已验证内部登录、终端审计和标读后重查，自动导航出现超时，仍需人工核对自然返回和原生弹窗。
-- **规划契约、尚未实现且未实测（46 个）**：
+- **P4 新品建议审核（1 个）** 已实现 `POST /api/ops/proposals/{id}/audit`。`ProposalReviewControllerTest` 和 `ProposalReviewServiceTest` 覆盖权限、参数校验、状态流转和通知。使用合成账号和独立的 MySQL 8.4 测试表进行 HTTP 联调，确认两名运营并发审核只产生一条通知，通知写入失败时建议仍为 `PENDING`。V5 迁移及审核页面联调待验证。
+- **待实现的业务接口（45 个）**
   - 食堂与档口域（4 个）：`/api/canteens`、`/api/canteens/{id}`、`/api/admin/stalls`、`/api/admin/stalls/{id}`。
   - 菜品与供应域（10 个）：`/api/dishes/search`、`/api/stall-dishes/{id}`、`/api/dishes/{archiveId}/compare`、`/api/admin/stalls/{stallId}/dishes`、`/api/admin/stall-dishes/{id}/listing`、`/api/staff/stall-dishes/{id}/supply`、`/api/staff/stall-dishes/{id}/price`、`/api/ops/dish-archives/duplicates`、`/api/ops/dish-archives/merge`、`/api/ops/dish-archives/duplicates/dismiss`。
   - 结构化反馈与内容安全域（16 个）：`/api/stall-dishes/{stallDishId}/reviews`、`/api/reviews`（POST）、`/api/reviews/{id}`（PUT/DELETE）、`/api/my/feedback-tickets`、`/api/feedback-tickets`（GET）、`/api/feedback-tickets/{id}`（GET）、`/api/feedback-tickets/{id}/accept|process|reply|reject|close|supervise`、`/api/reviews/{id}/reports`、`/api/ops/reports/{id}/audit`、`/api/reviews/{id}/images/presign`。
-  - 菜单共创域（12 个）：`/api/dishes/{archiveId}/want-vote`（PUT/DELETE）、`/api/proposals`（POST/GET）、`/api/ops/proposals/{id}/audit`、`/api/proposals/{id}/vote`（PUT/DELETE）、`/api/trials`、`/api/trials/{id}/feedbacks`、`/api/trials/{id}/end`、`/api/trials/{id}/promote`、`/api/co-creation/rankings`。
+  - 菜单共创域（11 个）包括 `/api/dishes/{archiveId}/want-vote`（PUT/DELETE）、`/api/proposals`（POST/GET）、`/api/proposals/{id}/vote`（PUT/DELETE）、`/api/trials`、`/api/trials/{id}/feedbacks`、`/api/trials/{id}/end`、`/api/trials/{id}/promote`、`/api/co-creation/rankings`。
   - 聚合数据域（4 个）：`/api/analytics/dashboard`、`/api/analytics/price-history`、`/api/analytics/ops-pending-queue`、`/api/analytics/dashboard/export`。

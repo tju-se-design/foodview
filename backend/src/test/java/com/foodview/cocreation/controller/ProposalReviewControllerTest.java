@@ -14,6 +14,7 @@ import com.foodview.common.exception.BizException;
 import com.foodview.common.exception.GlobalExceptionHandler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -113,13 +114,19 @@ class ProposalReviewControllerTest {
         verifyNoInteractions(scope, proposals, notifications);
     }
 
-    @Test
-    void revokedSessionStopsBeforeReadingProposal() throws Exception {
+    @ParameterizedTest
+    @CsvSource({
+            "UNAUTHORIZED, 401, 401",
+            "FORBIDDEN, 403, 403",
+            "ACCOUNT_DISABLED, 403, 1003",
+            "MUST_CHANGE_PASSWORD, 403, 1004"
+    })
+    void failedOperatorCheckStopsBeforeReadingProposal(ErrorCode error, int httpStatus, int code) throws Exception {
         var token = tokens.issueToken(7L, AccountRole.OPERATOR);
-        when(scope.assertOperator(7L, token.jti())).thenThrow(new BizException(ErrorCode.UNAUTHORIZED));
+        when(scope.assertOperator(7L, token.jti())).thenThrow(new BizException(error));
         mvc.perform(audit(42, APPROVE).header("Authorization", "Bearer " + token.token()))
-                .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.code").value(401));
+                .andExpect(status().is(httpStatus))
+                .andExpect(jsonPath("$.code").value(code));
         verifyNoInteractions(proposals, notifications);
     }
 
