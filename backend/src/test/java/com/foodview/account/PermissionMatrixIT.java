@@ -5,7 +5,10 @@ import com.foodview.account.enums.NotificationBizType;
 import com.foodview.account.security.JwtService;
 import com.foodview.account.service.NotificationService;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -38,6 +41,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -52,6 +56,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @ActiveProfiles("it")
 @Testcontainers
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class PermissionMatrixIT {
     enum Actor {
         GUEST(0, null), AUTHOR(11, AccountRole.STUDENT), PEER(12, AccountRole.STUDENT),
@@ -327,7 +332,7 @@ class PermissionMatrixIT {
     @Test
     @EnabledIf("hasReview")
     void staleOperatorSessionCannotAuditOrNotifyAfterRoleChange() throws Exception {
-        prepareProposal(32);
+        prepareProposal(32, Actor.AUTHOR.id);
         db.update("INSERT INTO account(id,account_type,role,nickname) VALUES (42,'INTERNAL','OPERATOR','reviewer')");
         String old = session(42, AccountRole.OPERATOR);
         db.update("UPDATE account SET role='SCHOOL_ADMIN' WHERE id=42");
@@ -340,7 +345,22 @@ class PermissionMatrixIT {
         assertEquals(before, number("SELECT COUNT(*) FROM notification WHERE receiver_id=11"));
     }
 
-    private void prepareProposal(long id) {
+    @Test
+    @Order(1) // Run before any mapper fixture can create dish_proposal.
+    @EnabledIf("hasReview")
+    void missingProposalTableReturns501WithoutNotification() throws Exception {
+        assumeTrue(number("SELECT COUNT(*) FROM flyway_schema_history WHERE version='5'") == 0,
+                "V5 installed, missing-table fallback no longer applies");
+        assertEquals(0, number("""
+                SELECT COUNT(*) FROM information_schema.tables
+                WHERE table_schema=DATABASE() AND table_name='dish_proposal'
+                """));
+        int before = number("SELECT COUNT(*) FROM notification");
+        expect(as(Actor.OPERATOR, json("/ops/proposals/31/audit", "{\"decision\":\"APPROVED\"}")), 501, 501);
+        assertEquals(before, number("SELECT COUNT(*) FROM notification"));
+    }
+
+    private void prepareProposal(long id, long studentId) {
         // Before V5 exists this tests the mapper contract only, never a replacement migration.
         if (number("SELECT COUNT(*) FROM flyway_schema_history WHERE version='5'") == 0) {
             db.execute("""
@@ -354,14 +374,14 @@ class PermissionMatrixIT {
         }
         db.update("""
                 INSERT INTO dish_proposal(id,student_id,proposed_name,description,review_status)
-                VALUES (?,11,'Rice','Test','PENDING')
-                """, id);
+                VALUES (?,?,'Rice','Test','PENDING')
+                """, id, studentId);
     }
 
     @Test
     @EnabledIf("hasReview")
     void proposalAuditAndNotificationCommitTogetherEvenUnderContention() throws Exception {
-        prepareProposal(31);
+        prepareProposal(31, Actor.AUTHOR.id);
         String path = "/ops/proposals/31/audit";
         String body = "{\"decision\":\"REJECTED\",\"rejectReason\":\"重复\"}";
         String count = "SELECT COUNT(*) FROM notification WHERE receiver_id=11 AND biz_type='PROPOSAL_AUDITED'";
@@ -379,29 +399,66 @@ class PermissionMatrixIT {
         } finally {
             db.execute("ALTER TABLE notification DROP CHECK fixture_fail");
         }
-        var start = new CountDownLatch(1);
-        var ready = new CountDownLatch(2);
         String operator = session(Actor.OPERATOR.id, Actor.OPERATOR.role);
-        try (var pool = Executors.newFixedThreadPool(2)) {
-            java.util.concurrent.Callable<Integer> audit = () -> {
-                ready.countDown();
-                assertTrue(start.await(10, TimeUnit.SECONDS));
-                var result = mvc.perform(json(path, body).header("Authorization", operator));
-                int status = result.andReturn().getResponse().getStatus();
-                result.andExpect(jsonPath("$.code").value(status == 200 ? 0 : 409));
-                return status;
-            };
-            var first = pool.submit(audit);
-            var second = pool.submit(audit);
-            assertTrue(ready.await(10, TimeUnit.SECONDS));
-            start.countDown();
-            var statuses = List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS));
-            assertEquals(List.of(200, 409), statuses.stream().sorted().toList());
-        }
+        raceAudits(json(path, body).header("Authorization", operator),
+                json(path, body).header("Authorization", operator));
         assertEquals(1, number("""
                 SELECT COUNT(*) FROM dish_proposal WHERE id=31 AND review_status='REJECTED'
                 AND auditor_id=16 AND audited_at IS NOT NULL AND reject_reason='重复'
                 """));
         assertEquals(1, number(count));
+    }
+
+    @Test
+    @EnabledIf("hasReview")
+    void oppositeDecisionsPersistOnlyTheWinningOperatorAndNotification() throws Exception {
+        db.update("""
+                INSERT INTO account(id,account_type,role,nickname)
+                VALUES (43,'STUDENT','STUDENT','submitter'),(44,'INTERNAL','OPERATOR','other')
+                """);
+        prepareProposal(33, 43);
+        String path = "/ops/proposals/33/audit";
+        int before = number("SELECT COUNT(*) FROM notification");
+        boolean approved = raceAudits(
+                as(Actor.OPERATOR, json(path, "{\"decision\":\"APPROVED\"}")),
+                json(path, "{\"decision\":\"REJECTED\",\"rejectReason\":\" 重复 \"}")
+                        .header("Authorization", session(44, AccountRole.OPERATOR)));
+        var row = db.queryForMap("SELECT * FROM dish_proposal WHERE id=33 AND audited_at IS NOT NULL");
+        assertEquals(approved ? Actor.OPERATOR.id : 44L, row.get("auditor_id"));
+        assertEquals(approved ? "APPROVED" : "REJECTED", row.get("review_status"));
+        assertEquals(approved ? null : "重复", row.get("reject_reason"));
+        assertEquals(before + 1, number("SELECT COUNT(*) FROM notification"));
+        var notice = db.queryForMap("""
+                SELECT title,content FROM notification WHERE receiver_id=43
+                AND biz_type='PROPOSAL_AUDITED' AND ticket_id IS NULL AND is_read=0
+                """);
+        assertEquals("新品建议「Rice」" + (approved ? "已通过" : "已驳回"), notice.get("title"));
+        assertEquals(approved ? "你的新品建议已通过审核。" : "重复", notice.get("content"));
+    }
+
+    // True if the first request won. Compare the persisted result against the HTTP winner.
+    private boolean raceAudits(MockHttpServletRequestBuilder first, MockHttpServletRequestBuilder second)
+            throws Exception {
+        var start = new CountDownLatch(1);
+        var ready = new CountDownLatch(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var left = pool.submit(() -> auditWhenReady(first, ready, start));
+            var right = pool.submit(() -> auditWhenReady(second, ready, start));
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            var statuses = List.of(left.get(20, TimeUnit.SECONDS), right.get(20, TimeUnit.SECONDS));
+            assertEquals(List.of(200, 409), statuses.stream().sorted().toList());
+            return statuses.getFirst() == 200;
+        }
+    }
+
+    private int auditWhenReady(MockHttpServletRequestBuilder request, CountDownLatch ready, CountDownLatch start)
+            throws Exception {
+        ready.countDown();
+        assertTrue(start.await(10, TimeUnit.SECONDS));
+        var result = mvc.perform(request);
+        int http = result.andReturn().getResponse().getStatus();
+        result.andExpect(jsonPath("$.code").value(http == 200 ? 0 : 409));
+        return http;
     }
 }
