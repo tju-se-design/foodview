@@ -34,15 +34,15 @@
     </view>
     <view v-if="showPwdPanel && authStore.account?.accountType === 'INTERNAL'" class="pwd-box">
       <input v-model="oldPassword" class="pwd-input" password placeholder="请输入原密码" />
-      <input v-model="newPassword" class="pwd-input" password placeholder="请输入新密码（8~64位）" />
-      <button class="nav-btn" :loading="changingPwd" @click="handleChangePassword">确认修改密码</button>
+      <input v-model="newPassword" class="pwd-input" password placeholder="新密码 8~64 位，最多 72 字节" />
+      <button class="nav-btn" :loading="changingPwd" :disabled="changingPwd" @click="handleChangePassword">确认修改密码</button>
     </view>
     <text class="result">{{ result }}</text>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref, watchEffect } from "vue";
+import { ref, watch, watchEffect } from "vue";
 import { changePassword } from "@/api/auth";
 import { ping } from "@/api/ping";
 import { useAuthStore } from "@/stores/auth";
@@ -55,6 +55,19 @@ const showPwdPanel = ref(false);
 const oldPassword = ref("");
 const newPassword = ref("");
 const changingPwd = ref(false);
+
+let sessionEpoch = 0;
+watch(
+  () => authStore.token,
+  () => {
+    sessionEpoch += 1;
+    oldPassword.value = "";
+    newPassword.value = "";
+    showPwdPanel.value = false;
+    changingPwd.value = false;
+  },
+  { flush: "sync" },
+);
 
 watchEffect(() => {
   if (authStore.account?.mustChangePassword) {
@@ -87,23 +100,46 @@ function logout() {
   uni.showToast({ title: "已退出为访客态", icon: "none" });
 }
 
+// Use code points on both targets without relying on a browser TextEncoder.
+function utf8Length(value: string): number {
+  let bytes = 0;
+  for (const char of value) {
+    const cp = char.codePointAt(0)!;
+    bytes += cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+  }
+  return bytes;
+}
+
 async function handleChangePassword() {
-  if (!oldPassword.value || newPassword.value.length < 8) {
-    uni.showToast({ title: "请输入原密码及至少 8 位新密码", icon: "none" });
+  if (changingPwd.value || !authStore.token) return;
+  if (!oldPassword.value || !newPassword.value.trim() || newPassword.value.length < 8
+      || newPassword.value.length > 64 || utf8Length(newPassword.value) > 72) {
+    uni.showToast({ title: "请填写原密码，新密码须为 8~64 位且不超过 72 个 UTF-8 字节", icon: "none" });
     return;
   }
+  const epoch = sessionEpoch;
   changingPwd.value = true;
   try {
     await changePassword(oldPassword.value, newPassword.value);
+    if (epoch !== sessionEpoch) return;
     oldPassword.value = "";
     newPassword.value = "";
     showPwdPanel.value = false;
-    await authStore.refreshMe();
-    uni.showToast({ title: "密码已更新", icon: "success" });
+    try {
+      await authStore.refreshMe();
+    } catch {
+      if (epoch === sessionEpoch) {
+        uni.showToast({ title: "密码已更新，资料刷新失败，请重新登录", icon: "none" });
+      }
+      return;
+    }
+    if (epoch === sessionEpoch) uni.showToast({ title: "密码已更新", icon: "success" });
   } catch (err) {
-    uni.showToast({ title: (err as Error).message || "改密失败", icon: "none" });
+    if (epoch === sessionEpoch) {
+      uni.showToast({ title: (err as Error).message || "改密失败", icon: "none" });
+    }
   } finally {
-    changingPwd.value = false;
+    if (epoch === sessionEpoch) changingPwd.value = false;
   }
 }
 </script>

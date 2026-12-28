@@ -48,6 +48,7 @@ public class NotificationService {
         notificationMapper.insert(entity);
     }
 
+    @Transactional(readOnly = true)
     public NotificationPageVO listMyNotifications(Long accountId, String jti, Boolean isRead, long page, long size) {
         dataScopeChecker.requireActiveSession(accountId, jti);
         long safePage = Math.max(1L, page);
@@ -94,9 +95,9 @@ public class NotificationService {
     }
 
     private static String clamp(String text, int maxLength) {
-        if (text.length() <= maxLength) {
+        if (text.codePointCount(0, text.length()) <= maxLength) {
             return text;
         }
-        return text.substring(0, maxLength - 3) + "...";
+        return text.substring(0, text.offsetByCodePoints(0, maxLength - 3)) + "...";
     }
 }

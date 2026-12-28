@@ -63,6 +63,21 @@ class NotificationServiceTest {
     }
 
     @Test
+    void preservesCodePointsAtTitleAndContentLimits() {
+        String title = "题".repeat(116) + "🍚".repeat(4);
+        String content = "菜".repeat(496) + "🍛".repeat(4);
+        service.notify(101L, null, NotificationBizType.PROPOSAL_AUDITED, title, content);
+        service.notify(101L, null, NotificationBizType.PROPOSAL_AUDITED, title + "尾", content + "尾");
+
+        ArgumentCaptor<NotificationEntity> saved = ArgumentCaptor.forClass(NotificationEntity.class);
+        verify(notificationMapper, org.mockito.Mockito.times(2)).insert(saved.capture());
+        assertEquals(title, saved.getAllValues().get(0).getTitle());
+        assertEquals(content, saved.getAllValues().get(0).getContent());
+        assertEquals("题".repeat(116) + "🍚...", saved.getValue().getTitle());
+        assertEquals("菜".repeat(496) + "🍛...", saved.getValue().getContent());
+    }
+
+    @Test
     void listMyNotificationsClampsPaginationBoundsAndReturnsUnreadCount() {
         NotificationEntity item = new NotificationEntity();
         item.setId(1L);

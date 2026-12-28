@@ -77,11 +77,11 @@ cd frontend && pnpm dev:h5                # 启动 H5 开发服务（http://loca
 
 微信小程序端运行 `cd frontend && pnpm dev:mp-weixin`，再用微信开发者工具打开 `frontend/dist/dev/mp-weixin`。
 
-提交前本地门禁检查：
+在仓库根目录进行完整验证。先确认 `docker info` 可用。集成测试通过 Testcontainers 每次启动独立的 MySQL 8.4 空库，运行完自动清理，首次运行需下载测试镜像。无需启动开发库。Docker 不可用时集成测试会失败，不会切换到开发库。只跑单测可在 backend 执行 `./mvnw -B -DskipITs verify`，只跑集成测试用 `./mvnw -B -DskipUTs=true verify`。
 
 ```bash
-cd backend && ./mvnw -B verify
-cd frontend && pnpm type-check && pnpm build:h5 && pnpm build:mp-weixin
+(cd backend && ./mvnw -B verify)
+(cd frontend && pnpm type-check && node --test tests/account.test.cjs && pnpm build:h5 && pnpm build:mp-weixin)
 ```
 
 ---
