@@ -148,6 +148,61 @@ class DataScopeCheckerTest {
                 () -> checker.requireActiveSessionAllowPasswordChange(18L, "expired")).getErrorCode());
     }
 
+    @Test
+    void missingAccountOrSessionRejectsEvenPasswordChange() {
+        assertEquals(ErrorCode.UNAUTHORIZED, assertThrows(BizException.class,
+                () -> checker.requireActiveSessionAllowPasswordChange(71L, "missing")).getErrorCode());
+        when(accountMapper.selectById(71L)).thenReturn(account(71L, AccountRole.STUDENT, AccountStatus.ACTIVE, null, null));
+        when(userSessionMapper.selectOne(any())).thenReturn(null);
+        assertEquals(ErrorCode.UNAUTHORIZED, assertThrows(BizException.class,
+                () -> checker.assertOperator(71L, "missing")).getErrorCode());
+    }
+
+    @Test
+    void staffMustMatchStallAndAnySuppliedCanteen() {
+        AccountEntity staff = account(72L, AccountRole.STALL_STAFF, AccountStatus.ACTIVE, 1L, 20L);
+        when(accountMapper.selectById(72L)).thenReturn(staff);
+        assertEquals(staff, checker.assertStallAccess(72L, "active", 20L, null));
+        denied(() -> checker.assertStallAccess(72L, "active", null, 1L));
+        denied(() -> checker.assertStallAccess(72L, "active", 20L, 2L));
+        denied(() -> checker.assertCanteenReadAccess(72L, "active", 1L));
+        staff.setBoundStallId(null);
+        denied(() -> checker.assertStallAccess(72L, "active", 20L, 1L));
+    }
+
+    @Test
+    void canteenReadsAndWritesRequireExplicitMatchingScope() {
+        AccountEntity admin = account(73L, AccountRole.CANTEEN_ADMIN, AccountStatus.ACTIVE, 1L, null);
+        when(accountMapper.selectById(73L)).thenReturn(admin);
+        assertEquals(admin, checker.assertCanteenReadAccess(73L, "active", 1L));
+        denied(() -> checker.assertStallAccess(73L, "active", 20L, 2L));
+        denied(() -> checker.assertStallAccess(73L, "active", 20L, null));
+        denied(() -> checker.assertCanteenReadAccess(73L, "active", 2L));
+        denied(() -> checker.assertCanteenReadAccess(73L, "active", null));
+        denied(() -> checker.assertCanteenAccess(73L, "active", null));
+        admin.setBoundCanteenId(null);
+        denied(() -> checker.assertCanteenAccess(73L, "active", 1L));
+        denied(() -> checker.assertCanteenReadAccess(73L, "active", 1L));
+    }
+
+    @Test
+    void schoolRoleAndUnknownRolesCannotInheritWriteAccess() {
+        AccountEntity admin = account(74L, AccountRole.SCHOOL_ADMIN, AccountStatus.ACTIVE, 1L, 20L);
+        when(accountMapper.selectById(74L)).thenReturn(admin);
+        assertEquals(admin, checker.assertSchoolAdmin(74L, "active"));
+        for (String role : new String[]{"SCHOOL_ADMIN", "STUDENT", "UNKNOWN", null}) {
+            admin.setRole(role);
+            denied(() -> checker.assertStallAccess(74L, "active", 20L, 1L));
+            denied(() -> checker.assertCanteenAccess(74L, "active", 1L));
+            assertEquals(ErrorCode.FORBIDDEN, assertThrows(BizException.class,
+                    () -> checker.assertOperator(74L, "active")).getErrorCode());
+        }
+    }
+
+    private static void denied(org.junit.jupiter.api.function.Executable operation) {
+        assertEquals(ErrorCode.DATA_SCOPE_FORBIDDEN, assertThrows(BizException.class, operation).getErrorCode());
+    }
+
     private static AccountEntity account(Long id, AccountRole role, AccountStatus status, Long canteenId, Long stallId) {
         AccountEntity e = new AccountEntity();
         e.setId(id);
