@@ -11,7 +11,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 原规则只要求 backend 和 frontend。任一后端任务未成功时，必需检查必须失败。
   backend:
+    needs: [backend-unit, backend-integration]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both backend checks
+        env:
+          UNIT_RESULT: ${{ needs.backend-unit.result }}
+          IT_RESULT: ${{ needs.backend-integration.result }}
+        run: test "$UNIT_RESULT" = success && test "$IT_RESULT" = success
+
+  backend-unit:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -23,10 +35,42 @@ jobs:
           java-version: "25"
           cache: maven
 
-      # 现有测试不连数据库。以后加了需要库的用例，再给这个 job 加 services: mysql。
-      - name: Compile and test
+      - name: Compile, unit tests and JaCoCo report
         working-directory: backend
-        run: ./mvnw -B verify
+        run: ./mvnw -B -DskipITs verify
+
+      - name: Upload JaCoCo coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-jacoco-report
+          path: backend/target/site/jacoco
+          if-no-files-found: error
+
+  # 独立连库集成测试 job：全新空库 MySQL 8.4 + Flyway 迁移重放 + *IT 集成用例
+  backend-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Run Flyway and MySQL integration tests
+        working-directory: backend
+        run: docker info > /dev/null && ./mvnw -B -DskipUTs=true verify
+
+      - name: Upload integration JaCoCo report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-jacoco-integration-report
+          path: backend/target/site/jacoco-it
+          if-no-files-found: error
 
   frontend:
     runs-on: ubuntu-latest
@@ -52,6 +96,10 @@ jobs:
         working-directory: frontend
         run: pnpm type-check
 
+      - name: Account page regressions
+        working-directory: frontend
+        run: node --test tests/account.test.cjs
+
       - name: Build H5
         working-directory: frontend
         run: pnpm build:h5
@@ -59,3 +107,22 @@ jobs:
       - name: Build WeChat mini program
         working-directory: frontend
         run: pnpm build:mp-weixin
+
+      - name: Verify production bundle security and mini-program size budget
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          if grep -R -E 'dev-login|student_demo' dist/build/h5 dist/build/mp-weixin; then
+            echo "ERROR: dev-login or demo account leaked into production build!" >&2
+            exit 1
+          fi
+          if grep -R -E 'method:[[:space:]]*["'\'']PATCH["'\'']' src dist/build/mp-weixin; then
+            echo "ERROR: unsupported HTTP PATCH found in frontend or mini-program bundle!" >&2
+            exit 1
+          fi
+          MP_BYTES="$(du -sb dist/build/mp-weixin | awk '{print $1}')"
+          echo "mp-weixin bundle size: ${MP_BYTES} bytes (limit: 2097152)"
+          if (( MP_BYTES > 2097152 )); then
+            echo "ERROR: mp-weixin bundle exceeds 2MB budget!" >&2
+            exit 1
+          fi
