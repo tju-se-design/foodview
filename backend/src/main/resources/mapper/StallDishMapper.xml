@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.foodview.dish.mapper.StallDishMapper">
+    <sql id="dishCards">
+        SELECT sd.id AS stall_dish_id, da.id AS dish_archive_id, s.id AS stall_id, c.id AS canteen_id,
+            da.dish_name, da.category, da.description, c.name AS canteen_name, s.name AS stall_name,
+            s.floor_location, sd.price_cents, sd.supply_status, sd.listing_status,
+            sd.limited_start_at, sd.limited_end_at
+        FROM stall_dish sd
+        JOIN dish_archive da ON da.id = sd.dish_archive_id AND da.status = 'ACTIVE'
+        JOIN stall s ON s.id = sd.stall_id
+        JOIN canteen c ON c.id = s.canteen_id
+    </sql>
+
+    <sql id="publicDishes">
+        AND sd.listing_status = 'LISTED' AND s.status = 'ACTIVE'
+    </sql>
+
+    <select id="search" resultType="com.foodview.dish.vo.DishVO">
+        <include refid="dishCards"/>
+        WHERE LOCATE(#{filter.keyword}, da.dish_name) > 0
+        <include refid="publicDishes"/>
+        <if test="filter.canteenId != null">AND c.id = #{filter.canteenId}</if>
+        <if test="filter.category != null">AND da.category = #{filter.category}</if>
+        <if test="filter.minPriceCents != null">AND sd.price_cents &gt;= #{filter.minPriceCents}</if>
+        <if test="filter.maxPriceCents != null">AND sd.price_cents &lt;= #{filter.maxPriceCents}</if>
+        ORDER BY CASE WHEN sd.supply_status = 'SOLD_OUT' THEN 1 ELSE 0 END,
+        <if test="filter.sort == @com.foodview.dish.dto.DishDTO$SearchSort@PRICE_ASC">sd.price_cents ASC,</if>
+            CASE WHEN da.dish_name = #{filter.keyword} THEN 0 ELSE 1 END, da.dish_name, sd.id
+    </select>
+
+    <select id="findPublicDish" resultType="com.foodview.dish.vo.DishVO">
+        <include refid="dishCards"/>
+        WHERE sd.id = #{id}
+        <include refid="publicDishes"/>
+    </select>
+
+    <select id="listStallDishes" resultType="com.foodview.dish.vo.DishVO">
+        <include refid="dishCards"/>
+        WHERE s.id = #{stallId}
+        ORDER BY CASE WHEN sd.supply_status = 'SOLD_OUT' THEN 1 ELSE 0 END, da.dish_name, sd.id
+    </select>
+
+    <select id="findForUpdate" resultType="com.foodview.dish.entity.StallDishEntity">
+        SELECT * FROM stall_dish WHERE id = #{id} FOR UPDATE
+    </select>
+</mapper>

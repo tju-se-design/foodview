@@ -11,6 +11,15 @@
       当前内部账号首次登录须先修改初始密码，改密完成后方可访问其他受保护功能
     </text>
     <view class="actions">
+      <button class="nav-btn" @click="goPage('/pages/dish/search')">按菜名搜索</button>
+      <button class="nav-btn" @click="goPage('/pages/visitor/canteens')">浏览食堂</button>
+      <button
+        v-if="authStore.isLoggedIn && (authStore.role === 'STALL_STAFF' || authStore.role === 'CANTEEN_ADMIN')"
+        class="nav-btn"
+        @click="goPage('/pages/stall/manage')"
+      >
+        档口管理
+      </button>
       <button class="check" :loading="loading" @click="checkBackend">检查后端连通性</button>
       <button v-if="!authStore.isLoggedIn" class="nav-btn" @click="goPage('/pages/account/login')">
         去登录

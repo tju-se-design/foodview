@@ -25,6 +25,13 @@ public enum ErrorCode {
     USERNAME_ALREADY_EXISTS(1005, HttpStatus.CONFLICT, "用户名已存在"),
     DATA_SCOPE_FORBIDDEN(1006, HttpStatus.FORBIDDEN, "无权操作该范围的数据"),
 
+    // 2xxx 菜品与档口域（P2）
+    CANTEEN_NOT_FOUND(2001, HttpStatus.NOT_FOUND, "食堂不存在"),
+    STALL_NOT_FOUND(2002, HttpStatus.NOT_FOUND, "档口不存在"),
+    DISH_NOT_FOUND(2003, HttpStatus.NOT_FOUND, "菜品不存在或已下架"),
+    STALL_DISH_DUPLICATE(2004, HttpStatus.CONFLICT, "该档口已关联此菜品档案"),
+    INVALID_SUPPLY_TIME_RANGE(2005, HttpStatus.BAD_REQUEST, "限时供应须填写合法起止时间"),
+
     // 4xxx 菜单共创域（P4）
     TRIAL_DURATION_INVALID(4003, HttpStatus.BAD_REQUEST, "试供时长须在 24 至 336 小时之间（含上下限）");
 
