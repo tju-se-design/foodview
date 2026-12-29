@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.foodview.feedback.mapper.ReviewMapper">
+    <select id="listPublic" resultType="com.foodview.feedback.vo.ReviewVO$PublicReview">
+        SELECT COALESCE(a.nickname, '匿名食客') AS author_nickname,
+            r.taste_score, r.price_score, r.portion_score, r.supply_score, r.hygiene_score,
+            r.content, r.is_edited, r.created_at
+        FROM review r
+        LEFT JOIN account a ON a.id = r.student_id
+        WHERE r.stall_dish_id = #{stallDishId} AND r.visibility_status = 'VISIBLE'
+        ORDER BY r.created_at DESC, r.id DESC
+    </select>
+
+    <select id="summarizeArchives" resultType="com.foodview.feedback.vo.ReviewVO$ArchiveScores">
+        SELECT dish_archive_id,
+            AVG(taste_score) AS taste, AVG(price_score) AS price, AVG(portion_score) AS portion,
+            AVG(supply_score) AS supply, AVG(hygiene_score) AS hygiene
+        FROM review
+        WHERE visibility_status = 'VISIBLE' AND dish_archive_id IN
+        <foreach collection="archiveIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        GROUP BY dish_archive_id
+    </select>
+</mapper>

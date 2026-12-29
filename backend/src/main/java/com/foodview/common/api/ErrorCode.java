@@ -32,6 +32,9 @@ public enum ErrorCode {
     STALL_DISH_DUPLICATE(2004, HttpStatus.CONFLICT, "该档口已关联此菜品档案"),
     INVALID_SUPPLY_TIME_RANGE(2005, HttpStatus.BAD_REQUEST, "限时供应须填写合法起止时间"),
 
+    // 3xxx 结构化反馈域（P3）
+    REVIEW_ALREADY_EXISTS_TODAY(3001, HttpStatus.CONFLICT, "今天已评价过该档口菜品"),
+
     // 4xxx 菜单共创域（P4）
     TRIAL_DURATION_INVALID(4003, HttpStatus.BAD_REQUEST, "试供时长须在 24 至 336 小时之间（含上下限）");
 

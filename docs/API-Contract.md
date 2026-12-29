@@ -4,7 +4,7 @@
 | --- | --- |
 | **文档编号** | `FV-API-001` |
 | **版本号** | `v1.0` |
-| **状态** | 草稿（账号与通知见 §3.1，新品建议审核见 §3.5，验证范围见 §5） |
+| **状态** | 草稿（账号与通知见 §3.1，首评与反馈列表见 §3.4，新品建议审核见 §3.5，验证范围见 §5） |
 | **依据基线** | `docs/SRS.md`（`FV-SRS-001 v1.0`）、`docs/Software-Design-Specification.md`（`FV-SDS-001`）、`docs/PLAN.md`、`CONVENTION.md` |
 | **关联文档** | [ADR-001 架构决策记录](ADR.md) · [概要设计规约](Software-Design-Specification.md) |
 
@@ -82,7 +82,7 @@
 | `401 / 403 / 409` | `common/` | `UNAUTHORIZED(401)`、`FORBIDDEN(403)`、`CONFLICT(409)` | 已实现（`ErrorCode.java`） |
 | `1001 ~ 1999` | `account/`（P1） | `1001 WECHAT_LOGIN_FAILED`（502）、`1002 INVALID_CREDENTIALS`（401）、`1003 ACCOUNT_DISABLED`（403）、`1004 MUST_CHANGE_PASSWORD`（403）、`1005 USERNAME_ALREADY_EXISTS`（409）、`1006 DATA_SCOPE_FORBIDDEN`（403） | 已实现（`ErrorCode.java`） |
 | `2001 ~ 2999` | `dish/` & `shop/`（P2） | `2001 CANTEEN_NOT_FOUND`、`2002 STALL_NOT_FOUND`、`2003 DISH_NOT_FOUND`、`2004 STALL_DISH_DUPLICATE`、`2005 INVALID_SUPPLY_TIME_RANGE`、`2006 ARCHIVE_ALREADY_MERGED` | 待实现 |
-| `3001 ~ 3999` | `feedback/`（P3） | `3001 REVIEW_ALREADY_EXISTS_TODAY`、`3002 REVIEW_EDIT_FORBIDDEN`、`3003 TICKET_STATE_INVALID`、`3004 TICKET_CONFLICT`（乐观锁/已被他人受理）、`3005 REJECT_REASON_REQUIRED`、`3006 TICKET_NOT_OVERDUE`、`3007 REPORT_DUPLICATE` | 待实现 |
+| `3001 ~ 3999` | `feedback/`（P3） | `3001 REVIEW_ALREADY_EXISTS_TODAY`、`3002 REVIEW_EDIT_FORBIDDEN`、`3003 TICKET_STATE_INVALID`、`3004 TICKET_CONFLICT`（乐观锁/已被他人受理）、`3005 REJECT_REASON_REQUIRED`、`3006 TICKET_NOT_OVERDUE`、`3007 REPORT_DUPLICATE` | `3001` 已实现，其余待实现 |
 | `4001 ~ 4999` | `cocreation/`（P4） | `4001 WANT_VOTE_ALREADY_EXISTS`、`4002 PROPOSAL_NOT_APPROVED`、`4003 TRIAL_DURATION_INVALID`（不足 24 小时或超过 336 小时）、`4004 TRIAL_ALREADY_IN_PROGRESS`、`4005 TRIAL_FEEDBACK_DUPLICATE`、`4006 TRIAL_STATE_INVALID` | `4003` 已实现，其余待实现 |
 | `5001 ~ 5999` | `analytics/`（P5） | `5001 INVALID_TIME_GRANULARITY`、`5002 EXPORT_ROW_LIMIT_EXCEEDED` | 待实现 |
 
@@ -290,7 +290,26 @@
 | `POST` | `/api/ops/reports/{id}/audit` | 平台运营审核举报（通过则隐藏评价并记录审核理由，驳回则恢复常态） | `OPERATOR` | `{ "decision": "APPROVED_HIDE", "auditReason": "违反社区文明规范" }` | `403`, `404`, `409` |
 | `POST` | `/api/reviews/{id}/images/presign` | 获取评价附图直传签名 URL（**P1 `FR-218`**，待 OSS 接入后启用） | 评价作者本人 | `{ "fileName": "dish.jpg", "contentType": "image/jpeg" }` | `403`, `501` |
 
-**典型示例：`POST /api/reviews`（提交评价并自动建单）与 `POST /api/feedback-tickets/{id}/accept`（乐观锁冲突 `409`）**
+#### v0.1 已实现范围与联调约定
+
+本轮提供 `POST /api/reviews`、公开评价列表与“我的反馈”基础列表。编辑、删除、工单状态流转、详情轨迹、督办、举报和图片业务留待后续迭代；上表列出了这些接口的完整规划。
+
+- 提交评价的五项评分须全部填写为 1 至 5 的整数。`content` 可空，最多 1000 个 Unicode 码点。`problemTypes` 可省略、为 `null` 或空数组；最多 6 项，元素不可为 `null`，重复项合并。合法值为 `FOREIGN_OBJECT`（异物）、`PORTION_LESS`（分量不足）、`PRICE_ABNORMAL`（价格异常）、`LONG_QUEUE`（排队过长）、`HYGIENE`（卫生）、`OTHER`（其他）；选择 `OTHER` 时正文须含非空白说明。参数非法返回 `400/400`。
+- 作者取自当前会话，档案、档口和食堂归属取自 `DishService.requireListed(stallDishId)`，客户端提供的归属字段不参与写入。匿名请求返回 `401/401`，非学生返回 `403/403`。提交及本人列表均实时核验账号、会话和数据库角色；账号停用、首登未改密、会话失效分别返回 `403/1003`、`403/1004`、`401/401`。
+- 自然日由服务端 `Asia/Shanghai` 时间确定。同一学生、档口菜品、自然日由数据库唯一键防重，重复返回 `409/3001`。多选问题只建一张 `PENDING` 工单及一条初始日志，任一步写入失败全部回滚。无问题时，提交响应中的 `ticketId` 和 `ticketStatus` 为 `null`；响应字段见下例。
+- 公开评价列表仅返回可见普通评价，按创建时间、评价 ID 倒序分页。记录字段为 `authorNickname`、五项 `*Score`、`content`、`isEdited`、`createdAt`，不含账号标识或工单信息。正文按普通文本存取，客户端须用文本组件展示。菜品不存在、已下架或档口不可公开时，提交和公开列表均返回 `404/2003`；已售罄但仍在架可评价。
+- “我的反馈”仅查询当前学生，支持六种状态的 `status` 筛选；菜品下架后仍可查看。基础列表记录字段为 `ticketId`、`reviewId`、`stallDishId`、`stallId`、`canteenId`、`dishName`、`stallName`、`canteenName`、`problemTypes`、`status`、`submittedAt`。本轮新工单均为 `PENDING`，暂不返回回复、拒绝理由与流转轨迹。两个列表均使用 §1.2 的分页结构，非法页码、页大小或状态返回 `400/400`。
+
+P2 在菜品查询的响应组装层调用 `com.foodview.feedback.service.ReviewSummaryService`：
+
+```java
+ReviewVO.Scores summarizeArchive(Long dishArchiveId)
+Map<Long, ReviewVO.Scores> summarizeArchives(Collection<Long> dishArchiveIds)
+```
+
+`ReviewVO` 位于 `com.foodview.feedback.vo`。`Scores` 含 `taste`、`price`、`portion`、`supply`、`hygiene` 五个数值字段，可直接作为详情和搜索结果的 `avgScores`。单档案无可见评价返回 `null`；批量结果省略无评价的档案键，空集合不查库。按档案汇总全部档口的可见普通评价，保留下架历史评分，排除隐藏、删除评价和试供定向反馈。搜索页一次传入本页档案 ID，避免逐条查询。服务仅依赖反馈域 Mapper，不调用菜品服务；P2 的响应组装接入按 Issue #41 另行完成，`DishService.requireListed` 保持不依赖反馈域。
+
+**典型示例：`POST /api/reviews`（提交评价并自动建单）与 `POST /api/feedback-tickets/{id}/accept`（后续迭代的乐观锁冲突 `409`）**
 
 ```json
 // POST /api/reviews Request
@@ -425,9 +444,10 @@ curl.exe -i -X POST http://localhost:8080/api/reviews -H "Content-Type: applicat
 - **骨架与账号域**包含 `GET /api/ping`、`GET /api/actuator/health` 和 §3.1 的 9 个业务接口。本分支的 `MockMvc` 用例覆盖账号请求校验、角色限制和错误信封。MySQL 8.4 上的 `AccountFlywayIT` 来自 [CI 分支 #28](https://github.com/tju-se-design/foodview/pull/28)，组合验证条件见 §5.1。
 - **双端验证**　[#24 评审记录](https://github.com/tju-se-design/foodview/pull/24) 对应原版模拟器流程。新版本在 H5 验证了登录返回、改密和一次性凭据弹窗。微信开发者工具已验证内部登录、终端审计和标读后重查，自动导航出现超时，仍需人工核对自然返回和原生弹窗。
 - **P4 新品建议审核（1 个）** 已实现 `POST /api/ops/proposals/{id}/audit`。`ProposalReviewControllerTest` 和 `ProposalReviewServiceTest` 覆盖权限、参数校验、状态流转和通知。使用合成账号和独立的 MySQL 8.4 测试表进行 HTTP 联调，确认两名运营并发审核只产生一条通知，通知写入失败时建议仍为 `PENDING`。V5 迁移及审核页面联调待验证。
-- **待实现的业务接口（45 个）**
+- **P3 首评与反馈列表（3 个）** 已实现 `POST /api/reviews`、`GET /api/stall-dishes/{stallDishId}/reviews` 和 `GET /api/my/feedback-tickets`，字段及均分服务见 §3.4。`ReviewServiceIT` 在隔离的 MySQL 8.4 中执行 V2 至 V4，覆盖参数、实时权限、防重并发、事务回滚、分页与隐私、上海跨日和下架历史评分；`ReviewSummaryServiceTest` 覆盖单个及批量查询约定。复现：Docker 运行时，在 `backend/` 执行 `mvn -B verify`（JDK 25；无 Maven 时用 `./mvnw`）。菜品响应中的 `avgScores` 组装及前端联调待完成。
+- **其余接口清单**（P2 条目尚未同步 #32 的合并结果，P2 实现范围以该 PR 和代码为准）
   - 食堂与档口域（4 个）：`/api/canteens`、`/api/canteens/{id}`、`/api/admin/stalls`、`/api/admin/stalls/{id}`。
   - 菜品与供应域（10 个）：`/api/dishes/search`、`/api/stall-dishes/{id}`、`/api/dishes/{archiveId}/compare`、`/api/admin/stalls/{stallId}/dishes`、`/api/admin/stall-dishes/{id}/listing`、`/api/staff/stall-dishes/{id}/supply`、`/api/staff/stall-dishes/{id}/price`、`/api/ops/dish-archives/duplicates`、`/api/ops/dish-archives/merge`、`/api/ops/dish-archives/duplicates/dismiss`。
-  - 结构化反馈与内容安全域（16 个）：`/api/stall-dishes/{stallDishId}/reviews`、`/api/reviews`（POST）、`/api/reviews/{id}`（PUT/DELETE）、`/api/my/feedback-tickets`、`/api/feedback-tickets`（GET）、`/api/feedback-tickets/{id}`（GET）、`/api/feedback-tickets/{id}/accept|process|reply|reject|close|supervise`、`/api/reviews/{id}/reports`、`/api/ops/reports/{id}/audit`、`/api/reviews/{id}/images/presign`。
+  - 结构化反馈与内容安全域（13 个，待实现）：`/api/reviews/{id}`（PUT/DELETE）、`/api/feedback-tickets`（GET）、`/api/feedback-tickets/{id}`（GET）、`/api/feedback-tickets/{id}/accept|process|reply|reject|close|supervise`、`/api/reviews/{id}/reports`、`/api/ops/reports/{id}/audit`、`/api/reviews/{id}/images/presign`。
   - 菜单共创域（11 个）包括 `/api/dishes/{archiveId}/want-vote`（PUT/DELETE）、`/api/proposals`（POST/GET）、`/api/proposals/{id}/vote`（PUT/DELETE）、`/api/trials`、`/api/trials/{id}/feedbacks`、`/api/trials/{id}/end`、`/api/trials/{id}/promote`、`/api/co-creation/rankings`。
   - 聚合数据域（4 个）：`/api/analytics/dashboard`、`/api/analytics/price-history`、`/api/analytics/ops-pending-queue`、`/api/analytics/dashboard/export`。
