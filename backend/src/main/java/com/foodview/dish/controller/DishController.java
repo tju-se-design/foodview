@@ -6,6 +6,7 @@ import com.foodview.common.api.PageResult;
 import com.foodview.dish.dto.DishDTO;
 import com.foodview.dish.service.DishService;
 import com.foodview.dish.vo.DishVO;
+import com.foodview.feedback.service.ReviewSummaryService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
@@ -30,13 +31,15 @@ import java.util.List;
 public class DishController {
 
     private final DishService dishes;
+    private final ReviewSummaryService summaries;
 
-    public DishController(DishService dishes) {
+    public DishController(DishService dishes, ReviewSummaryService summaries) {
         this.dishes = dishes;
+        this.summaries = summaries;
     }
 
     @GetMapping("/dishes/search")
-    public ApiResponse<PageResult<DishVO>> search(
+    public ApiResponse<PageResult<DishVO.Rated>> search(
             @RequestParam @NotBlank @Size(max = 64) String keyword,
             @RequestParam(required = false) @Positive Long canteenId,
             @RequestParam(required = false) @Size(max = 32) String category,
@@ -47,12 +50,17 @@ public class DishController {
             @RequestParam(defaultValue = "20") @Positive @Max(100) int size
     ) {
         var filter = new DishDTO.SearchFilter(keyword, canteenId, category, minPriceCents, maxPriceCents, sort);
-        return ApiResponse.ok(dishes.search(filter, page, size));
+        var result = dishes.search(filter, page, size);
+        var scores = summaries.summarizeArchives(result.records().stream().map(DishVO::dishArchiveId).distinct().toList());
+        var records = result.records().stream()
+                .map(dish -> new DishVO.Rated(dish, scores.get(dish.dishArchiveId()))).toList();
+        return ApiResponse.ok(new PageResult<>(records, result.total(), result.page(), result.size()));
     }
 
     @GetMapping("/stall-dishes/{id}")
-    public ApiResponse<DishVO> detail(@PathVariable Long id) {
-        return ApiResponse.ok(dishes.requireListed(id));
+    public ApiResponse<DishVO.Rated> detail(@PathVariable Long id) {
+        var dish = dishes.requireListed(id);
+        return ApiResponse.ok(new DishVO.Rated(dish, summaries.summarizeArchive(dish.dishArchiveId())));
     }
 
     @GetMapping("/staff/stalls/{id}/dishes")

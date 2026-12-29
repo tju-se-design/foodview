@@ -13,6 +13,8 @@
     <view class="actions">
       <button class="nav-btn" @click="goPage('/pages/dish/search')">按菜名搜索</button>
       <button class="nav-btn" @click="goPage('/pages/visitor/canteens')">浏览食堂</button>
+      <button v-if="!authStore.isLoggedIn || authStore.role === 'STUDENT'" class="nav-btn"
+        @click="goPage('/pages/feedback/mine')">我的反馈</button>
       <button
         v-if="authStore.isLoggedIn && (authStore.role === 'STALL_STAFF' || authStore.role === 'CANTEEN_ADMIN')"
         class="nav-btn"

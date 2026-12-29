@@ -149,6 +149,16 @@ class ReviewServiceIT {
         assertEquals(1, page.path("total").asInt());
         assertEquals("PENDING", page.path("records").get(0).path("status").asString());
         assertEquals(2, page.path("records").get(0).path("problemTypes").size());
+        mvc.perform(get("/stall-dishes/42"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.stallDishId").value(42))
+                .andExpect(jsonPath("$.data.avgScores.taste").value(5))
+                .andExpect(jsonPath("$.data.avgScores.hygiene").value(1));
+        mvc.perform(get("/dishes/search").param("keyword", "黄焖鸡"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.total").value(2))
+                .andExpect(jsonPath("$.data.records[0].avgScores.portion").value(2))
+                .andExpect(jsonPath("$.data.records[1].avgScores.supply").value(3));
         assertEquals(0, count("review_image"));
         assertEquals(0, count("ticket_supervision"));
         assertEquals(0, count("content_report"));
