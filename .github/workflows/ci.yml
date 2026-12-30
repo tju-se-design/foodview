@@ -96,9 +96,9 @@ jobs:
         working-directory: frontend
         run: pnpm type-check
 
-      - name: Account page regressions
+      - name: Frontend regression tests
         working-directory: frontend
-        run: node --test tests/account.test.cjs
+        run: node --test "tests/**/*.test.cjs"
 
       - name: Build H5
         working-directory: frontend
