@@ -82,11 +82,45 @@ for endpoint in actuator actuator/ actuator/env actuator/beans; do http GET "$en
 http POST auth/dev-login 404
 echo "PASS production exposure"
 sql "UPDATE account SET nickname='baseline' WHERE username='fixture_op'"
+# Use references from this isolated database, independent of future seed IDs.
+dish_id=
+if (( ${version%%.*} >= 3 )); then
+  dish_id=$(sql "
+    INSERT INTO canteen(name) VALUES ('fixture_canteen');
+    SET @canteen=LAST_INSERT_ID();
+    INSERT INTO stall(canteen_id,name) VALUES (@canteen,'fixture_stall');
+    SET @stall=LAST_INSERT_ID();
+    INSERT INTO account(account_type,role,username,nickname,bound_canteen_id,bound_stall_id)
+        VALUES ('INTERNAL','STALL_STAFF','fixture_staff','staff',@canteen,@stall);
+    INSERT INTO dish_archive(dish_name,category) VALUES ('fixture_dish','fixture');
+    INSERT INTO stall_dish(stall_id,dish_archive_id,price_cents) VALUES (@stall,LAST_INSERT_ID(),750);
+    SELECT LAST_INSERT_ID()")
+  [[ $dish_id =~ ^[1-9][0-9]*$ ]] || fail "missing fixture dish"
+fi
+verify_catalog() {
+  local price=$1
+  [[ -n $dish_id ]] || return 0
+  [[ $(sql "SELECT COUNT(*) FROM stall_dish sd
+    JOIN dish_archive d ON d.id=sd.dish_archive_id
+    JOIN stall s ON s.id=sd.stall_id
+    JOIN canteen c ON c.id=s.canteen_id
+    JOIN account a ON a.bound_stall_id=s.id AND a.bound_canteen_id=c.id
+    WHERE sd.id=$dish_id AND sd.price_cents=$price AND d.dish_name='fixture_dish'
+      AND s.name='fixture_stall' AND c.name='fixture_canteen' AND a.username='fixture_staff'") == 1 ]] ||
+    fail "catalog or staff binding mismatch"
+  http GET "stall-dishes/$dish_id" 200
+  grep -Eq '"priceCents"[[:space:]]*:[[:space:]]*'"$price"'[,}]' result || fail "public price mismatch"
+}
+verify_catalog 750
 bash database.sh backup
 bundles=(snapshots/*_daily_*)
 bundle=${bundles[0]}
 [[ -s $bundle/SHA256SUMS ]] || fail "incomplete snapshot"
 sql "UPDATE account SET nickname='later' WHERE username='fixture_op'"
+if [[ -n $dish_id ]]; then
+  sql "UPDATE stall_dish SET price_cents=990 WHERE id=$dish_id"
+fi
+verify_catalog 990
 started=$(docker inspect -f '{{.State.StartedAt}}' "$backend")
 reject() {
   local expected=$1
@@ -98,6 +132,7 @@ reject() {
   [[ $(docker inspect -f '{{.State.StartedAt}}' "$backend") == "$started" ]] || fail "backend restarted"
   [[ $(sql "SELECT nickname FROM account WHERE username='fixture_op'") == later ]] || fail "live data changed"
   health
+  verify_catalog 990
   echo "PASS $expected"
 }
 reject 'DB_NAME disagrees' DB_NAME=another_fixture
@@ -129,4 +164,6 @@ printf '%s\nYES\n' "$project" | bash database.sh restore "$bundle"
 emergency=(snapshots/*_emergency_*)
 [[ -s ${emergency[0]}/SHA256SUMS ]] || fail "missing emergency snapshot"
 health
+verify_catalog 750
+if [[ -n $dish_id ]]; then echo "PASS restored catalog, public price and staff binding"; fi
 echo "PASS restored baseline, emergency snapshot and healthy proxy"

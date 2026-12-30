@@ -6,7 +6,7 @@
 
 ## 前提
 
-- 主线已合入 [#24](https://github.com/tju-se-design/foodview/pull/24)，包含账号、会话、通知、鉴权及 V2 迁移。V3 食堂与档口数据仍待 P2 接入。
+- 主线已合入 [#24](https://github.com/tju-se-design/foodview/pull/24)，包含账号、会话、通知、鉴权及 V2 迁移。[#32](https://github.com/tju-se-design/foodview/pull/32) 已合入食堂、档口和菜品目录及 V3 迁移。
 - 需求已基线化：SRS v1.0，`models/` 下 27 个 puml 模型（用例图、领域类图、状态图、顺序图）。
 - 鉴权已定为 Spring Security + JWT，见约定文件第 8 节。
 - 本文件不排期，只说明依赖关系：谁必须先交付，谁可以并行。
@@ -42,14 +42,14 @@ P1 的交付清单：
 - 认证失败和鉴权失败各配一个处理器，输出 `{code, message, data}` 信封。这两类异常发生在过滤器链里，`@RestControllerAdvice` 接不到，不配处理器前端只能拿到空 body。
 - 数据范围不写入 JWT。受保护请求用账号 ID 和 `jti` 核对会话归属、到期时间与吊销状态，并实时核对账号状态及档口、食堂绑定。
 - 系统为新建内部账号生成初始密码，创建成功时仅展示一次，使用 `BCryptPasswordEncoder` 保存摘要；小程序登录走 `uni.login` → `jscode2session` → openid → 建账号 → 签 token。
-- H5 开发期的测试登录入口按 UC-601 备选流 2c 处理：`#ifdef H5` 编译期剔除，不能做成运行时开关。
+- H5 测试登录遵循 UC-601 备选流 2c。前端同时使用 `#ifdef H5` 和 `import.meta.env.DEV` 限制入口，后端要求 `dev` 环境及显式开关。生产包检查见 [CI](../.github/workflows/ci.yml)。
 - `src/request/index.ts` 统一加 `Authorization: Bearer`，token 存 `uni.setStorageSync`，当前会话失效时回访客态。原密码错误 `401/1002` 和 `403` 保留会话，旧回调不得覆盖新身份。
 
 ## 跨模块契约
 
 | 契约 | 拥有者 | 使用方 | 规则 |
 | --- | --- | --- | --- |
-| 账号范围绑定 | P2 食堂与档口域 | P1 创建内部账号 | 通过 `ShopScopeService.requireBinding` 校验存在性及归属。V3 真实表尚待联调 |
+| 账号范围绑定 | P2 食堂与档口域 | P1 创建内部账号 | 通过 `ShopScopeService.requireBinding` 校验存在性及归属。建号时检查食堂是否存在、档口是否启用并属于该食堂。集成测试使用 V3 迁移建表和合成数据 |
 | 档口供应状态迁移 | P2 | P4 的试供发起与到期下架 | 只调方法，不改状态字段，否则 `stall-supply-state.puml` 一张状态图两处实现 |
 | 五维评分聚合 | P3 | P2 详情页、P4 排名、P5 看板 | 一份 SQL；档案票数不按档口重复累加（FR-431） |
 | 超时判定 | P3 | P5 看板高亮、P1 站内通知 | NFR-503 的 48h/72h 只有一处实现 |
@@ -94,8 +94,8 @@ P5 的组件、路由与分包骨架在全程可并行，不阻塞任何人（�
 - SRS 里本域 P0 用例在 H5 和微信开发者工具里都能走通。
 - 未登录返回 401、越权返回 403，body 是统一信封。按附录 C 的追踪表逐条打接口验，不只看页面藏没藏入口。
 - 新增分支有 JUnit 测试，输入输出是具体值。
-- `./mvnw -B verify`、`pnpm type-check`、`pnpm build:h5`、`pnpm build:mp-weixin` 全绿。
-- 迁移能在空库上重放：`docker compose down -v && docker compose up -d`，再启后端。
+- `./mvnw -B verify`、`pnpm type-check`、`node --test "tests/**/*.test.cjs"`、`pnpm build:h5`、`pnpm build:mp-weixin` 全绿。
+- 用 Testcontainers 创建独立 MySQL 8.4 空库重放 Flyway 迁移。仅跑集成测试时，在 `backend/` 执行 `./mvnw -B -DskipUTs=true verify`，保留开发数据卷。
 
 ## 已定与待定
 
