@@ -25,6 +25,8 @@
 
 ### 启动步骤
 
+每条命令都从仓库根目录执行，后端和前端分别使用独立终端。
+
 ```bash
 # 1. 启动本地开发库。空库迁移验收使用独立测试容器，保留现有数据卷
 docker compose up -d
@@ -35,6 +37,10 @@ cd backend && ./mvnw spring-boot:run
 # 3. 启动前端 H5 开发服务（监听 5173，/api 自动代理到 8080）
 cd frontend && pnpm install --frozen-lockfile && pnpm dev:h5
 ```
+
+### 独立空库重放
+
+在 Docker 运行时，从仓库根目录执行 `(cd backend && ./mvnw -B -DskipUTs=true verify)`。集成测试使用 Testcontainers 创建临时 MySQL 8.4 并运行 Flyway。核对 Failsafe 汇总无失败、错误或跳过，迁移达到目标版本。该步骤无需先启动开发库。
 
 ### 冒烟验证
 
@@ -108,13 +114,15 @@ VITE_API_BASE=https://<your-domain>/api pnpm build:mp-weixin
 
 ## 5. 数据库备份与恢复
 
+下列命令以 V3 为例，执行前根据目标发布包的最高迁移号显式设置 `EXPECTED_FLYWAY_VERSION`。备份来源与恢复目标必须同版本，脚本省略参数时仍默认 V2。
+
 在仓库根目录使用 [scripts/database.sh](../scripts/database.sh)。脚本需要 Bash、Docker Compose、OpenSSL、gzip、awk 和 GNU coreutils。生产机从当前 Compose 服务读取容器 ID 和实际库名。演练只使用指定的本地备份和新建的断网 MySQL 8.4 容器，不连接生产数据库。
 
 ### 5.1 每日备份
 
 ```bash
 # 从项目根目录运行。DB_NAME 作为库名的二次核对，必须与实际环境一致。
-DB_NAME=foodview EXPECTED_FLYWAY_VERSION=2 bash scripts/database.sh backup
+DB_NAME=foodview EXPECTED_FLYWAY_VERSION=3 bash scripts/database.sh backup
 ```
 
 可将工作目录和上述命令写入运维账号的 cron，每天 03:30 执行。默认读取 `.env.prod` 和 `docker-compose.prod.yml`，可通过 `ENV_FILE` 和 `COMPOSE_FILE` 指定路径。默认备份根目录是 `/var/backups/foodview`，可用 `BACKUP_DIR` 覆盖。使用单库一致性快照，备份时避免 DDL 变更。需预留临时 SQL 解压和排序空间。
@@ -125,7 +133,7 @@ DB_NAME=foodview EXPECTED_FLYWAY_VERSION=2 bash scripts/database.sh backup
 
 ```bash
 # 替换为完整备份目录。EXPECTED_FLYWAY_VERSION 应取目标发布版本的最高迁移号。
-export DB_NAME=foodview EXPECTED_FLYWAY_VERSION=2
+export DB_NAME=foodview EXPECTED_FLYWAY_VERSION=3
 export EXPECTED_MIN_ACCOUNTS=1 WAIT_TIMEOUT_SEC=120
 bash scripts/database.sh drill /var/backups/foodview/替换为备份目录
 ```
@@ -137,7 +145,7 @@ bash scripts/database.sh drill /var/backups/foodview/替换为备份目录
 仅在人工批准的停写窗口由运维人员执行。先停止其他写入源，确认目标环境、完整备份目录、当前迁移版本和最低账号数。备份包含账号与会话，恢复历史数据前须评估旧凭据重新生效风险并制定会话处置方案。
 
 ```bash
-DB_NAME=foodview EXPECTED_FLYWAY_VERSION=2 EXPECTED_MIN_ACCOUNTS=1 \
+DB_NAME=foodview EXPECTED_FLYWAY_VERSION=3 EXPECTED_MIN_ACCOUNTS=1 \
   bash scripts/database.sh restore /var/backups/foodview/替换为备份目录
 ```
 
@@ -153,10 +161,10 @@ DB_NAME=foodview EXPECTED_FLYWAY_VERSION=2 EXPECTED_MIN_ACCOUNTS=1 \
 ```bash
 docker compose --env-file .env.prod.example -p fvregression -f docker-compose.prod.yml build backend nginx
 docker image inspect mysql:8.4 >/dev/null || docker pull mysql:8.4
-TEST_BACKEND_IMAGE=fvregression-backend TEST_NGINX_IMAGE=fvregression-nginx bash scripts/test-database.sh 2
+TEST_BACKEND_IMAGE=fvregression-backend TEST_NGINX_IMAGE=fvregression-nginx bash scripts/test-database.sh 3
 ```
 
-最后一个参数须与镜像内最新 Flyway 迁移一致。示例适用于只有 V2 的分支，加入 V3 后传 `3`。脚本依次检查服务暴露范围、备份完整性、错误目标库、版本和表集合、失败迁移、最少账号数及演练超时。每次拒绝后检查服务启动时间、数据标记和代理健康状态。成功恢复需同时看到应急快照、原始数据标记和恢复后的健康响应。脚本退出时清理本次项目和临时快照，保留镜像供复跑。
+最后一个参数须与镜像内最新 Flyway 迁移一致。示例使用 V3。只有 V2 时传 `2`，后续版本按实际迁移号调整。脚本依次检查服务暴露范围、备份完整性、错误目标库、版本和表集合、失败迁移、最少账号数及演练超时。每次拒绝后检查服务启动时间、数据标记和代理健康状态。成功恢复需同时看到应急快照、原始数据标记和恢复后的健康响应。V3 及以上还会创建合成食堂、档口、菜品和绑定员工。备份后将价格从 750 分改为 990 分，每次拒绝都应保留 990 分。恢复后检查绑定关系，数据库和公开详情都应回到 750 分。脚本退出时清理本次项目和临时快照，保留镜像供复跑。
 
 该回归不检验线上证书、外部域名或真实灾备介质。生产恢复仍按 §5.3 由运维分两次确认。
 
