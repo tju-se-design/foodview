@@ -38,6 +38,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
@@ -268,6 +269,85 @@ class ReviewServiceIT {
         assertEmpty();
         db.update("UPDATE stall SET status='ACTIVE' WHERE id=31");
         data(jsonPost(body(41, 4)).header("Authorization", bearer(author)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"REGULAR_LIMITED", "TRIAL_LIMITED"})
+    void futureSupplyReturnsConflictOverHttpWithoutWrites(String supply) throws Exception {
+        var start = LocalDate.now(JwtService.APP_ZONE).plusDays(3).atStartOfDay();
+        db.update("UPDATE stall_dish SET supply_status=?,limited_start_at=?,limited_end_at=? WHERE id=41",
+                supply, start, start.plusDays(1));
+
+        expect(jsonPost(body(41, 1, "HYGIENE")).header("Authorization", bearer(author)), 409, 409);
+
+        assertEmpty();
+        assertNull(summaries.summarizeArchive(21L));
+        assertEquals(0, data(get("/my/feedback-tickets").header("Authorization", bearer(author))).path("total").asInt());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "REGULAR_LIMITED,2026-12-30 13:00:00,2026-12-30 15:00:00",
+            "REGULAR_LIMITED,2026-12-31 11:00:00,2026-12-31 13:00:00",
+            "REGULAR_LIMITED,2026-12-29 11:00:00,2026-12-29 13:00:00",
+            "REGULAR_LIMITED,2026-12-29 11:00:00,2026-12-30 00:00:00",
+            "TRIAL_LIMITED,2026-12-30 13:00:00,2026-12-31 13:00:00",
+            "TRIAL_LIMITED,2027-01-02 11:00:00,2027-01-03 13:00:00",
+            "TRIAL_LIMITED,2026-12-28 11:00:00,2026-12-29 13:00:00",
+            "TRIAL_LIMITED,2026-12-29 11:00:00,2026-12-30 00:00:00"
+    })
+    void rejectsUnsuppliedLimitedDishesWithoutChangingReviewsTicketsOrScores(String supply, String start, String end)
+            throws Exception {
+        data(jsonPost(body(42, 5)).header("Authorization", bearer(peer)));
+        db.update("UPDATE stall_dish SET supply_status=?,limited_start_at=?,limited_end_at=? WHERE id=41",
+                supply, start, end);
+        var issued = session(11, AccountRole.STUDENT);
+        var service = serviceAt("2026-12-30T04:00:00Z");
+        var dto = new ReviewDTO(41L, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE,
+                "尚未供应", List.of(ProblemType.HYGIENE));
+        var tx = new TransactionTemplate(transactions);
+
+        var error = assertThrows(BizException.class,
+                () -> tx.executeWithoutResult(_ -> service.createReview(11L, issued.jti(), dto)));
+
+        assertEquals(ErrorCode.CONFLICT, error.getErrorCode());
+        assertEquals(1, count("review"));
+        assertEquals(0, count("feedback_ticket"));
+        assertEquals(0, count("ticket_log"));
+        assertScore(21L, "5.0000");
+        mvc.perform(get("/stall-dishes/41"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.avgScores.taste").value(5));
+        mvc.perform(get("/dishes/search").param("keyword", "黄焖鸡"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.records[0].avgScores.taste").value(5));
+        assertEquals(0, data(get("/stall-dishes/41/reviews")).path("total").asInt());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "REGULAR_LIMITED,2026-12-30 11:00:00,2026-12-30 13:00:00",
+            "REGULAR_LIMITED,2026-12-30 12:00:00,2026-12-30 13:00:00",
+            "REGULAR_LIMITED,2026-12-30 11:00:00,2026-12-30 12:00:00",
+            "REGULAR_LIMITED,2026-12-29 23:00:00,2026-12-30 00:00:01",
+            "TRIAL_LIMITED,2026-12-29 11:00:00,2026-12-31 13:00:00",
+            "TRIAL_LIMITED,2026-12-30 12:00:00,2026-12-31 13:00:00",
+            "TRIAL_LIMITED,2026-12-29 11:00:00,2026-12-30 12:00:00",
+            "TRIAL_LIMITED,2026-12-29 11:00:00,2026-12-30 00:00:01"
+    })
+    void acceptsLimitedDishesSuppliedTodayUsingShanghaiTime(String supply, String start, String end) {
+        db.update("UPDATE stall_dish SET supply_status=?,limited_start_at=?,limited_end_at=? WHERE id=41",
+                supply, start, end);
+        var issued = session(11, AccountRole.STUDENT);
+        var service = serviceAt("2026-12-30T04:00:00Z");
+        var dto = new ReviewDTO(41L, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE, BigDecimal.ONE,
+                "今日已供应", List.of(ProblemType.HYGIENE));
+
+        new TransactionTemplate(transactions).executeWithoutResult(_ -> service.createReview(11L, issued.jti(), dto));
+
+        assertEquals(1, count("review"));
+        assertEquals(1, count("feedback_ticket"));
+        assertEquals(1, count("ticket_log"));
+        assertEquals("2026-12-30", db.queryForObject("SELECT DATE_FORMAT(review_date,'%Y-%m-%d') FROM review", String.class));
+        assertScore(21L, "1.0000");
     }
 
     @Test

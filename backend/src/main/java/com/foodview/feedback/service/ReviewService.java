@@ -68,8 +68,8 @@ public class ReviewService {
         if (problems.contains(ProblemType.OTHER) && (content == null || content.isBlank())) {
             throw new BizException(ErrorCode.INVALID_PARAM, "选择其他问题时须填写文字说明");
         }
-        var dish = dishes.requireListed(dto.stallDishId());
         var now = LocalDateTime.ofInstant(clock.instant(), JwtService.APP_ZONE).truncatedTo(ChronoUnit.SECONDS);
+        var dish = dishes.requireReviewable(dto.stallDishId(), now);
         String problemJson = json.writeValueAsString(problems);
         var review = new ReviewEntity();
         review.setStudentId(studentId);

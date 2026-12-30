@@ -157,9 +157,12 @@ async function submit() {
     return;
   }
   const current = epoch;
+  const dishArchiveId = dish.value.dishArchiveId;
   submitting.value = true;
   try {
     const result = await submitReview({ stallDishId: id, ...scores, content: content.value, problemTypes: [...problems.value] });
+    // 离开页面后确认成功的评价也会改变公开评分。
+    uni.$emit("foodview:review-created", { dishArchiveId, stallDishId: id });
     if (current === epoch) created.value = result;
   } catch (cause) {
     if (current !== epoch) return;

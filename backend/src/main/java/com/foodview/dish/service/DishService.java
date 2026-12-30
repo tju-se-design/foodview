@@ -64,6 +64,22 @@ public class DishService {
         return dish;
     }
 
+    public DishVO requireReviewable(Long id, LocalDateTime now) {
+        var dish = requireListed(id);
+        boolean reviewable = switch (dish.supplyStatus()) {
+            case "AVAILABLE", "SOLD_OUT" -> true;
+            case "REGULAR_LIMITED", "TRIAL_LIMITED" -> dish.limitedStartAt() != null
+                    && dish.limitedEndAt() != null
+                    && !dish.limitedStartAt().isAfter(now)
+                    && dish.limitedEndAt().isAfter(now.toLocalDate().atStartOfDay());
+            default -> false;
+        };
+        if (!reviewable) {
+            throw new BizException(ErrorCode.CONFLICT, "菜品尚未供应或今日未供应，暂不能评价");
+        }
+        return dish;
+    }
+
     public List<DishVO> listManagedStallDishes(Long operatorId, String jti, Long stallId) {
         var stall = shops.requireStall(stallId);
         dataScope.assertStallAccess(operatorId, jti, stallId, stall.canteenId());
