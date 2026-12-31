@@ -40,6 +40,13 @@
       ]
     },
     {
+      "root": "pages/feedback",
+      "pages": [
+        { "path": "review", "style": { "navigationBarTitleText": "写评价" } },
+        { "path": "mine", "style": { "navigationBarTitleText": "我的反馈" } }
+      ]
+    },
+    {
       "root": "pages/stall",
       "pages": [
         { "path": "manage", "style": { "navigationBarTitleText": "档口管理" } }

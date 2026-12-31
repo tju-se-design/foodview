@@ -8,6 +8,8 @@ import com.foodview.common.exception.GlobalExceptionHandler;
 import com.foodview.dish.dto.DishDTO;
 import com.foodview.dish.service.DishService;
 import com.foodview.dish.vo.DishVO;
+import com.foodview.feedback.service.ReviewSummaryService;
+import com.foodview.feedback.vo.ReviewVO;
 import com.foodview.shop.controller.ShopController;
 import com.foodview.shop.service.ShopService;
 import com.foodview.shop.vo.ShopVO;
@@ -27,6 +29,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
@@ -53,6 +56,9 @@ class DishControllerTest {
 
     @MockitoBean
     private ShopService shops;
+
+    @MockitoBean
+    private ReviewSummaryService summaries;
 
     @Test
     void canteenOverviewAndDetailArePublic() throws Exception {
@@ -103,6 +109,44 @@ class DishControllerTest {
         mvc.perform(get("/dishes/search").param("keyword", "盖饭").param("maxPriceCents", "-1"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value(400));
+    }
+
+    @Test
+    void detailAndSearchComposeArchiveScoresWithoutChangingTheDishContract() throws Exception {
+        var first = new DishVO(11L, 10L, 7L, 3L, "黄焖鸡", "米饭", null,
+                "学苑食堂", "砂锅", "二楼", 1500, "AVAILABLE", "LISTED", null, null);
+        var second = new DishVO(12L, 10L, 8L, 3L, "黄焖鸡", "米饭", null,
+                "学苑食堂", "盖饭", "一楼", 1600, "SOLD_OUT", "LISTED", null, null);
+        var scores = new ReviewVO.Scores(new BigDecimal("4.5"), new BigDecimal("3"),
+                new BigDecimal("2"), new BigDecimal("5"), new BigDecimal("1"));
+        when(dishes.requireListed(11L)).thenReturn(first);
+        when(summaries.summarizeArchive(10L)).thenReturn(scores);
+        mvc.perform(get("/stall-dishes/11"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.stallDishId").value(11))
+                .andExpect(jsonPath("$.data.dish").doesNotExist())
+                .andExpect(jsonPath("$.data.avgScores.taste").value(4.5))
+                .andExpect(jsonPath("$.data.avgScores.hygiene").value(1));
+
+        var filter = new DishDTO.SearchFilter("黄焖鸡", null, null, null, null, DishDTO.SearchSort.RELEVANCE);
+        when(dishes.search(filter, 1, 20)).thenReturn(new PageResult<>(List.of(first, second), 2, 1, 20));
+        when(summaries.summarizeArchives(List.of(10L))).thenReturn(Map.of(10L, scores));
+        mvc.perform(get("/dishes/search").param("keyword", "黄焖鸡"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.records[0].avgScores.price").value(3))
+                .andExpect(jsonPath("$.data.records[1].avgScores.portion").value(2))
+                .andExpect(jsonPath("$.data.total").value(2));
+        verify(summaries).summarizeArchives(List.of(10L));
+    }
+
+    @Test
+    void unratedDetailKeepsAnExplicitNullScore() throws Exception {
+        when(dishes.requireListed(11L)).thenReturn(new DishVO(11L, 10L, 7L, 3L, "黄焖鸡", "米饭", null,
+                "学苑食堂", "砂锅", "二楼", 1500, "AVAILABLE", "LISTED", null, null));
+        mvc.perform(get("/stall-dishes/11"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.stallDishId").value(11))
+                .andExpect(jsonPath("$.data.avgScores").value(org.hamcrest.Matchers.nullValue()));
     }
 
     @Test

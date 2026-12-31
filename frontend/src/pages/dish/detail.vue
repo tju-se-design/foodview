@@ -20,6 +20,10 @@
         </text>
         <text v-if="dish.description" class="fv-muted">{{ dish.description }}</text>
         <FvRatingSummary v-if="dish.avgScores" title="菜品档案评分" :scores="dish.avgScores" />
+        <text v-else class="fv-muted">菜品档案暂无评分</text>
+        <button v-if="!auth.isLoggedIn || auth.role === 'STUDENT'" class="fv-primary" @click="openReview">去评价</button>
+        <text v-else class="fv-muted">仅学生账号可提交评价</text>
+        <button v-if="auth.role === 'STUDENT'" class="fv-action" @click="openFeedback">我的反馈</button>
         <button class="fv-action" @click="openCanteen">查看食堂</button>
       </view>
       <text class="fv-section-title">本档口公开评价</text>
@@ -43,12 +47,14 @@
 
 <script setup lang="ts">
 import { ref } from "vue";
-import { onLoad } from "@dcloudio/uni-app";
+import { onLoad, onShow, onUnload } from "@dcloudio/uni-app";
 import { getDish, listPublicDishReviews, type Dish, type DishScores, type PublicDishReview } from "@/api/dish";
 import { ApiError } from "@/request";
+import { useAuthStore } from "@/stores/auth";
 import FvRatingSummary from "./components/FvRatingSummary.vue";
 import { priceLabel, supplyLabels } from "@/utils/catalog";
 
+const auth = useAuthStore();
 const dish = ref<Dish>();
 const loading = ref(true);
 const error = ref("");
@@ -58,25 +64,34 @@ const reviewsTotal = ref(0);
 const reviewsLoading = ref(false);
 const reviewsError = ref("");
 let id = 0;
+let generation = 0;
 
-onLoad((options) => {
-  id = Number(options?.id);
-  void load();
-});
+onLoad((options) => { id = Number(options?.id); });
+onShow(() => { void load(); });
+onUnload(() => { generation += 1; });
 
 async function load() {
+  const current = ++generation;
   loading.value = true;
   error.value = "";
+  reviews.value = [];
+  reviewsPage.value = 0;
+  reviewsTotal.value = 0;
+  reviewsLoading.value = false;
+  reviewsError.value = "";
   try {
-    dish.value = await getDish(id);
-    reviews.value = [];
-    reviewsPage.value = 0;
-    reviewsTotal.value = 0;
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("无效的菜品编号");
+    const result = await getDish(id);
+    if (current !== generation) return;
+    dish.value = result;
     void loadReviews(1);
   } catch (cause) {
-    error.value = (cause as Error).message;
+    if (current === generation) {
+      dish.value = undefined;
+      error.value = (cause as Error).message;
+    }
   } finally {
-    loading.value = false;
+    if (current === generation) loading.value = false;
   }
 }
 
@@ -84,14 +99,17 @@ async function loadReviews(page: number) {
   if (reviewsLoading.value || !dish.value) {
     return;
   }
+  const current = generation;
   reviewsError.value = "";
   reviewsLoading.value = true;
   try {
     const result = await listPublicDishReviews(id, page);
-    reviews.value = [...reviews.value, ...result.records];
+    if (current !== generation) return;
+    reviews.value = page === 1 ? result.records : [...reviews.value, ...result.records];
     reviewsPage.value = result.page;
     reviewsTotal.value = result.total;
   } catch (cause) {
+    if (current !== generation) return;
     if (cause instanceof ApiError && cause.code === 2003) {
       dish.value = undefined;
       error.value = "菜品不存在或已下架";
@@ -99,8 +117,16 @@ async function loadReviews(page: number) {
       reviewsError.value = "暂时无法加载公开评价";
     }
   } finally {
-    reviewsLoading.value = false;
+    if (current === generation) reviewsLoading.value = false;
   }
+}
+
+function openReview() {
+  uni.navigateTo({ url: `/pages/feedback/review?id=${id}` });
+}
+
+function openFeedback() {
+  uni.navigateTo({ url: "/pages/feedback/mine" });
 }
 
 function reviewScores(review: PublicDishReview): DishScores {
