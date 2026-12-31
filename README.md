@@ -20,8 +20,8 @@
 | **2. 用户故事与跟踪** | Issue 驱动需求、缺陷与里程碑 | [全部 Issues](https://github.com/tju-se-design/foodview/issues) · [`story` 用户故事](https://github.com/tju-se-design/foodview/issues?q=is%3Aissue+label%3Astory) · [`bug` 缺陷闭环](https://github.com/tju-se-design/foodview/issues?q=is%3Aissue+label%3Abug) · [Milestones](https://github.com/tju-se-design/foodview/milestones) |
 | **3. 需求规格基线** | 软件需求规格说明书（`FV-SRS-001 v1.0`） | [docs/SRS.md](docs/SRS.md) · [Releases / Tags](https://github.com/tju-se-design/foodview/releases) |
 | **4. 需求分析模型** | 27 份 PlantUML 源码、用例/类/状态/顺序/活动图 | [docs/models/](docs/models/)（全部 `.puml` 源码） · `docs/REQUIREMENTS-ANALYSIS.md` / `docs/TRACEABILITY-MATRIX.md`（按 27 份模型翻新中） |
-| **5. 架构与设计规约** | ADR、概要与详细设计（v1.1）、API 契约（55 接口） | [docs/ADR.md](docs/ADR.md) · [docs/Software-Design-Specification.md](docs/Software-Design-Specification.md) · [docs/API-Contract.md](docs/API-Contract.md) |
-| **6. 部署与复现** | UML 部署架构图与生产容器部署手册 | [部署架构图](docs/assets/sds/deployment-architecture.png) · [SDS §5 部署视图](docs/Software-Design-Specification.md#5-部署架构与运行视图) · `docs/DEPLOYMENT.md`（规划随 `v0.3` 合入） |
+| **5. 架构与设计规约** | ADR、概要与详细设计（v1.1）、API 契约 | [docs/ADR.md](docs/ADR.md) · [docs/Software-Design-Specification.md](docs/Software-Design-Specification.md) · [docs/API-Contract.md](docs/API-Contract.md) |
+| **6. 部署与复现** | UML 部署架构图与生产容器部署手册 | [部署架构图](docs/assets/sds/deployment-architecture.png) · [SDS §5 部署视图](docs/Software-Design-Specification.md#5-部署架构与运行视图) · [部署与恢复手册](docs/DEPLOYMENT.md) |
 | **7. 迭代、测试与质量** | 里程碑规划、51 条核心测试用例、CI 门禁 | [docs/MILESTONES.md](docs/MILESTONES.md) · [docs/TEST-PLAN.md](docs/TEST-PLAN.md) · [GitHub Actions CI](https://github.com/tju-se-design/foodview/actions/workflows/ci.yml) · `docs/TEST-REPORT.md`（随迭代产出） |
 | **8. AI 协作留痕** | AI 使用工具、参与比例与人工把关案例报告 | [AI 使用报告](docs/AI-USAGE-REPORT.md)（迭代记录稿） |
 
@@ -68,9 +68,9 @@
 
 ```bash
 docker compose up -d                      # 启动 MySQL 8.4（端口 3306）
-cd backend && ./mvnw spring-boot:run      # 启动后端（端口 8080，统一前缀 /api）
-cd frontend && pnpm install
-cd frontend && pnpm dev:h5                # 启动 H5 开发服务（http://localhost:5173）
+# 以下两个服务分别在以仓库根目录为起点的终端中运行
+(cd backend && ./mvnw spring-boot:run)    # 后端端口 8080，统一前缀 /api
+(cd frontend && pnpm install --frozen-lockfile && pnpm dev:h5)  # http://localhost:5173
 ```
 
 健康检查：`curl http://localhost:8080/api/actuator/health`。
@@ -81,12 +81,12 @@ cd frontend && pnpm dev:h5                # 启动 H5 开发服务（http://loca
 
 ```bash
 (cd backend && ./mvnw -B verify)
-(cd frontend && pnpm type-check && node --test tests/account.test.cjs && pnpm build:h5 && pnpm build:mp-weixin)
+(cd frontend && pnpm type-check && node --test "tests/**/*.test.cjs" && pnpm build:h5 && pnpm build:mp-weixin)
 ```
 
 ---
 
 ## 当前进度
 
-- **已完成**：前后端工程骨架、双端 CI 门禁、需求规约基线（`FV-SRS-001 v1.0`）、27 份 UML 分析模型、架构决策记录（ADR）、概要与详细设计规约（`FV-SDS-001 v1.1`）、API 契约（55 接口）、迭代里程碑规划与测试计划（51 条可追溯用例）。
-- **进行中**：进入 `v0.1` 迭代开发（P1 鉴权与公共底座 → P2 菜品与访客 → P3 评价与反馈 → P4 菜单共创 → P5 看板与压测），详见 [docs/MILESTONES.md](docs/MILESTONES.md) 与 [Pull Requests](https://github.com/tju-se-design/foodview/pulls)。
+- **已完成**：前后端工程骨架、双端 CI 门禁、需求规约基线（`FV-SRS-001 v1.0`）、27 份 UML 分析模型、架构决策记录（ADR）、概要与详细设计规约（`FV-SDS-001 v1.1`）、API 契约、迭代里程碑规划与测试计划（51 条可追溯用例）。
+- **进行中**　`v0.1` 已合入账号、通知、食堂档口与菜品目录（V2、V3）。部署骨架可独立演练，完整生产验收安排在 `v0.3`。业务联调和发布条件见[迭代里程碑](docs/MILESTONES.md)与[开放 PR](https://github.com/tju-se-design/foodview/pulls)。

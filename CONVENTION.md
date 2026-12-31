@@ -98,7 +98,7 @@ was fetched separately. Closes #21.
   - GitHub 规则集要求 PR、至少 1 个他人的 approve，且 `backend` 与 `frontend` 两个 check 必须通过。GitHub 不允许 approve 自己的 PR，合并前必须由其他人 approve；
   - 后端改动跑过 `cd backend && mvn -q -DskipTests compile`，前端改动跑过 `cd frontend && pnpm type-check && pnpm build:h5`；
   - 表结构变更用临时 MySQL 8.4 空库重放。先确认 Docker 可用，再在 backend 执行 `./mvnw -B -DskipUTs=true verify`。无库单测使用 `./mvnw -B -DskipITs verify`。
-  - CI 分开执行单测 `backend-unit` 和 MySQL 8.4 空库集成测试 `backend-integration`。必需检查 `backend` 在两个任务结束后汇总，任一失败、取消或跳过均不能通过。前端 `frontend` 校验类型、账号页面回归、双端构建与产物约束。
+  - CI 分开执行单测 `backend-unit` 和 MySQL 8.4 空库集成测试 `backend-integration`。必需检查 `backend` 在两个任务结束后汇总，任一失败、取消或跳过均不能通过。前端 `frontend` 校验类型、全部 `tests/**/*.test.cjs` 回归用例、双端构建与产物约束。
 - 合并方式：**merge commit**（保留提交历史），规则集只允许这一种，squash 与 rebase 会被拒绝。review 期间的修改直接在分支上追加 commit 或 force-push 均可，合并前不强制整理历史。
 - 合并后删除功能分支；PR 描述或 commit footer 用 `Closes #N` 关联 issue。
 - PR 保持小而聚焦，大改动拆成多个 PR。
@@ -176,8 +176,8 @@ was fetched separately. Closes #21.
 | 对象存储（图片上传） | 未选型 | 本地先落磁盘也不做，等有上传需求 |
 | 接口文档与前端类型生成 | 未接入 | springdoc + `openapi-typescript` 是候选方案 |
 | UI 组件库、UnoCSS、`sass` | 未引入 | 样式用普通 CSS |
-| 前端测试框架 | 未引入 | 以 `pnpm type-check`、`pnpm build:h5` 与手测为准 |
-| 应用容器化部署 | 推迟至 `v0.3` | 开发期应用不进容器；`v0.3` 交付 `backend/Dockerfile`、`frontend/Dockerfile`、`docker-compose.prod.yml` 与 `docs/DEPLOYMENT.md` |
+| 前端测试 | 使用 Node.js 内置测试运行器 | 在 `frontend/` 执行 `node --test "tests/**/*.test.cjs"`，覆盖测试目录及子目录。页面回归与 H5、微信开发者工具联调分别记录 |
+| 应用容器化部署 | #25 已合入部署骨架，`v0.3` 完成生产验收 | 本地开发仅将 MySQL 放入容器。生产编排、构镜与备份恢复步骤见[部署手册](docs/DEPLOYMENT.md)，最终验收包括全量迁移、独立复现与 HTTPS |
 
 ## 9. 人机协作边界
 

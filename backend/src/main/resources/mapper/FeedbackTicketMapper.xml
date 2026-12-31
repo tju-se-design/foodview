@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.foodview.feedback.mapper.FeedbackTicketMapper">
+    <select id="listMine" resultType="com.foodview.feedback.vo.ReviewVO$TicketRow">
+        SELECT t.id AS ticket_id, t.review_id, t.stall_dish_id, t.stall_id, t.canteen_id,
+            da.dish_name, s.name AS stall_name, c.name AS canteen_name,
+            t.problem_types, t.status, t.submitted_at
+        FROM feedback_ticket t
+        LEFT JOIN stall_dish sd ON sd.id = t.stall_dish_id
+        LEFT JOIN dish_archive da ON da.id = sd.dish_archive_id
+        LEFT JOIN stall s ON s.id = t.stall_id
+        LEFT JOIN canteen c ON c.id = t.canteen_id
+        WHERE t.author_id = #{authorId}
+        <if test="status != null">AND t.status = #{status}</if>
+        ORDER BY t.created_at DESC, t.id DESC
+    </select>
+</mapper>

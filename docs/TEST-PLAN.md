@@ -33,7 +33,7 @@
 | 测试层次 | 测试框架与工具 | 验证重点 | 覆盖率与量化声明 | 编写与执行责任 |
 | --- | --- | --- | --- | --- |
 | **L1 单元测试** | JUnit 5 + Mockito + JaCoCo | 核心状态机合法/非法迁移、48h/72h 严格不等式超时、试供 `24~336h` 时长校验、排名排序、价格分值换算与 `DataScopeChecker` 判定逻辑 | **核心 Service 分支覆盖率声明目标 `>= 80%`**（聚焦 `feedback/`、`dish/`、`cocreation/`、`account/` 核心业务类，不把 getter/setter 计入有效覆盖；通过 Maven JaCoCo 在测试报告中如实输出实际行/分支覆盖率） | 各模块编码人随功能 PR 同步编写（如当前骨架已有 `PingControllerTest`），CI 自动执行 |
-| **L2 接口与集成测试** | SpringBootTest + MockMvc + Docker MySQL 8.4 + Flyway | 真实 HTTP 路径、参数 Bean Validation（`400`）、统一响应信封 `{code, message, data}`、过滤器链 `401/403`、MySQL `UK` 唯一约束（`409`）、乐观锁 `version` 并发冲突、`@Transactional` 原子回滚与 Flyway 空库重放 | 覆盖全部核心写接口与 `UC-NFR-02` 全角色越权/脱敏矩阵；每次新增/修改 `db/migration/*.sql` 必跑 `docker compose down -v && docker compose up -d` | 模块编码人编写基础集成用例，P1 + 测试负责人统筹 `UC-NFR-02` 权限回归套件 |
+| **L2 接口与集成测试** | SpringBootTest + MockMvc + Docker MySQL 8.4 + Flyway | 真实 HTTP 路径、参数 Bean Validation（`400`）、统一响应信封 `{code, message, data}`、过滤器链 `401/403`、MySQL `UK` 唯一约束（`409`）、乐观锁 `version` 并发冲突、`@Transactional` 原子回滚与 Flyway 空库重放 | 覆盖全部核心写接口与 `UC-NFR-02` 全角色越权/脱敏矩阵；新增迁移后在 `backend/` 运行 `./mvnw -B -DskipUTs=true verify`，用独立 Testcontainers MySQL 8.4 空库重放，已合入的脚本保持不变 | 模块编码人编写基础集成用例，P1 + 测试负责人统筹 `UC-NFR-02` 权限回归套件 |
 | **L3 系统与非功能测试** | `k6`（或 JMeter）+ Chrome Lighthouse + 微信开发者工具 | `UC-NFR-01` 100 QPS 持续 5 分钟压测（搜菜/详情/看板 P95 与错误率）、H5 首屏可交互时间、Actuator 非 `health` 路径屏蔽（`404`）、H5 生产构建剔除测试登录、小程序主包体积 `<= 2MB` 及跨浏览器宽屏适配 | 实测基线数据与压测脚本全部入库，实测结果无论是否达标均如实写入测试报告并附调优记录 | P5 主导性能压测与基准数据构建，P1 主导安全基线检查，全员参与双端兼容复测 |
 | **L4 客户视角验收测试** | 人工探索性测试 + 结构化演示脚本（H5 & 微信开发者工具） | 站在真实干系人（校外访客、在校学生、档口员工、食堂管理员、校方管理员、平台运营）视角，按 `Given/When/Then` 走查端到端业务闭环与交互异常提示 | 覆盖 `v0.1`、`v0.2`、`v0.3` 全部里程碑演示画面与 24 条 P0 需求 | **强制由非该模块编码者编写并执行验收用例**（见 §3 交叉分工表） |
 
@@ -140,7 +140,7 @@
 | `TC-NFR-03` | `NFR-505` | 安全集成 | 评价正文输入 `<script>alert(1)</script>` 与 SQL 注入片段 `' OR 1=1 --`；通过后端和代理分别请求 `/api/actuator`、`/api/actuator/`、`/api/actuator/env`、`/api/actuator/beans` 与健康路径 | 后端参数化绑定不触发 SQL 异常，H5 Vue 模板默认转义不执行脚本；非 `health` Actuator 端点返回 `404` | `v0.3` |
 | `TC-NFR-04` | `NFR-508` | CI 门禁 | 在 v0.1 放行前用独立测试 PR 分别验证单测、集成测试和 TS 类型错误，v0.3 复验。检查失败输出不含请求头、明文凭据或完整响应 | `backend` 或 `frontend` CI 自动标红阻断合并；修复后全绿放行 | `v0.1` ~ `v0.3` |
 | `TC-NFR-05` | `NFR-504`、`NFR-507`、`SRS C1` | 兼容与体积 | 在 Chrome/Edge/Safari 及 PC 宽屏验证 `@media` 布局；执行 `pnpm build:mp-weixin` 检查主包体积 | 页面无横向溢出、空态引导完整；微信小程序主包体积 `<= 2MB` | `v0.1` & `v0.3` |
-| `TC-NFR-06` | `NFR-508`、`NFR-509` | 部署与迁移 | 在全新环境中执行 `docker compose down -v && docker compose up -d` 启动空库（`v0.1` 验 `V2~V4`，`v0.2` 验 `V2~V6`，`v0.3` 验全量 `V2~V6` + 生产部署手册拉起） | 对应阶段 Flyway 脚本一次性无错重放，`/api/actuator/health` 返回 `UP`，容器重启数据不丢失 | `v0.1` ~ `v0.3` |
+| `TC-NFR-06` | `NFR-508`、`NFR-509` | 部署与迁移 | 以 Testcontainers 重放空库，再在独立部署环境中验证重启和数据保留（`v0.1` 验 `V2~V4`，`v0.2` 验 `V2~V6`，`v0.3` 验全量 `V2~V6` + 生产部署手册拉起） | 对应阶段 Flyway 脚本一次性无错重放，`/api/actuator/health` 返回 `UP`，容器重启数据不丢失 | `v0.1` ~ `v0.3` |
 | `TC-P1-01` | `FR-103` / `UC-103` | 验收（P1） | 在跨食堂搜菜结果勾选 2~4 个档口的同名菜品执行对比 | 同屏对齐展示价格、当前供应状态与五维均分，支持跳转详情 | `v0.3`（弹性） |
 | `TC-P1-02` | `FR-433` / `UC-403` | 集成（P1） | 食堂/校方管理员在当前筛选条件下点击“导出 CSV” | 返回 `Content-Type: text/csv; charset=UTF-8`（带 UTF-8 BOM 防 Excel 乱码），数据行与当前权限范围严格一致 | `v0.3`（弹性） |
 
@@ -153,10 +153,10 @@
 | 环境 | 运行形态 | 数据隔离策略 | 用途 |
 | --- | --- | --- | --- |
 | **本地开发/自测环境** | 宿主机 JDK 25 + Vite + Docker MySQL 8.4（`docker-compose.yml`） | 由 Testcontainers 创建独立 MySQL 8.4 实例重放迁移，保留本地开发数据卷。V2 单独运行时才建最小模拟表。加入 V3 后使用真实迁移表，两种情况都显式插入两座食堂和三个档口的合成测试数据 | 单元测试、接口联调、微信开发者工具验证 |
-| **GitHub Actions CI 环境** | `ubuntu-latest`（Temurin JDK 25 + Node 26 + pnpm 12.18.0） | `backend-unit` 跑无库单测，`backend-integration` 在独立 Testcontainers MySQL 8.4 中重放 Flyway 并跑集成测试。两个结果均成功才通过必需检查 `backend`，前端单独验收 | 每次 Push / PR 自动门禁 |
+| **GitHub Actions CI 环境** | `ubuntu-latest`（Temurin JDK 25 + Node 26 + pnpm 12.18.0） | `backend-unit` 跑无库单测，`backend-integration` 在独立 Testcontainers MySQL 8.4 中重放 Flyway 并跑集成测试。两项均成功才通过 `backend`。`frontend` 在类型检查后运行 `node --test "tests/**/*.test.cjs"`，再构建双端并检查产物 | 推送至 main 或向 main 提交 PR |
 | **压测与生产演练环境** | 单机 Linux Docker Compose（Nginx + Backend + MySQL 8.4） | 预置 1 万学生量级可复现基准种子 SQL（仅含合成脱敏数据，严禁真实个人信息） | `UC-NFR-01` 性能压测、部署演练与答辩演示 |
 
-**账号回归边界**　AccountFlywayIT 在独立 MySQL 中验证登录、一次性初始凭据、范围绑定、通知和并发。V3 尚未合入时，食堂档口只使用测试库内的最小模拟表。TC-AUTH-03 覆盖两条匿名写路径的过滤器拦截。TC-AUTH-05 的真实调岗及原档口菜品写入仍依赖 P2。前端 tests/account.test.cjs 使用真实页面脚本和 Vue 响应式调度，模拟网络、微信和页面生命周期。模拟器、真机及 HTTPS 分开验收。
+**账号回归边界**　`AccountFlywayIT` 在 V3 真实表上用合成食堂、档口验证绑定建号、一次性初始密码、会话及并发。仅在旧 V2 环境回退到测试用的最小表。`TC-AUTH-03` 的匿名写入检查验证过滤器拦截。`PermissionMatrixIT` 通过修改测试账号绑定模拟调岗，验证旧会话不能再改原档口菜价，并覆盖停用和复启后的写入限制。`tests/account.test.cjs` 使用真实页面脚本，模拟网络、微信和页面生命周期。H5、开发者工具、真机及 HTTPS 分开验收。
 
 ### 5.2 缺陷分级与 GitHub 跟踪闭环
 

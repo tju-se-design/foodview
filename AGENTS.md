@@ -96,7 +96,7 @@ was fetched separately. Closes #21.
   - The repository ruleset requires a pull request, at least one approving review from another person, and both the `backend` and `frontend` checks. GitHub does not allow approving your own pull request, so another person must approve before merging.
   - Backend changes pass `cd backend && mvn -q -DskipTests compile`; frontend changes pass `cd frontend && pnpm type-check && pnpm build:h5`.
   - Verify migrations in a disposable MySQL 8.4 container with Docker running and `cd backend && ./mvnw -B -DskipUTs=true verify`. Use `-DskipITs` for unit tests without Docker.
-  - CI runs unit tests (`backend-unit`) and Flyway/MySQL 8.4 tests (`backend-integration`) separately. The required `backend` check runs even if a dependency fails or is skipped and succeeds only when both pass. `frontend` checks types, account page tests, both builds and bundle constraints.
+  - CI runs unit tests (`backend-unit`) and Flyway/MySQL 8.4 tests (`backend-integration`) separately. The required `backend` check runs even if a dependency fails or is skipped and succeeds only when both pass. `frontend` checks types, all `tests/**/*.test.cjs` regression suites, both builds and bundle constraints.
 - Merge with a merge commit to keep the history. The ruleset allows that method only, so squash and rebase merges are rejected.
 - Follow-up commits on the branch during review are fine, and force-pushing is fine. History does not need tidying before merge.
 - Delete the branch after merging. Link the issue with `Closes #N` in the pull request description or a commit footer.
@@ -175,8 +175,8 @@ Every item below is postponed on purpose. Update this table before writing the c
 | Object storage for uploads | Undecided | Not even local disk storage until uploading is a real requirement |
 | API docs and frontend type generation | Not wired | springdoc plus `openapi-typescript` is the candidate |
 | UI component library, UnoCSS, `sass` | Not added | Plain CSS only |
-| Frontend test framework | Not added | `pnpm type-check`, `pnpm build:h5` and manual checks |
-| Containerised deployment | Postponed to `v0.3` | Applications stay out of containers while developing; `v0.3` delivers `backend/Dockerfile`, `frontend/Dockerfile`, `docker-compose.prod.yml` and `docs/DEPLOYMENT.md` |
+| Frontend tests | Built-in Node.js test runner | Run `node --test "tests/**/*.test.cjs"` in `frontend/` to include nested suites. Record H5 and WeChat DevTools integration checks separately |
+| Containerised deployment | Deployment skeleton merged in #25, production acceptance due in `v0.3` | Only MySQL runs in Docker during local development. See the [deployment guide](docs/DEPLOYMENT.md) for production Compose, image builds and backup recovery. Final acceptance includes all migrations, independent reproduction and HTTPS |
 
 ## 9. Human-AI collaboration boundary
 

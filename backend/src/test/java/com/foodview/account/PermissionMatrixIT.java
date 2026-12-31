@@ -25,6 +25,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.ClassUtils;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -322,6 +323,73 @@ class PermissionMatrixIT {
         expect(get("/stall-dishes/1"), 404, 2003);
         JsonNode after = data(get("/canteens/1")).path("priceBands");
         assertTrue(after.isArray() && after.isEmpty());
+    }
+
+    @Test
+    @EnabledIf("hasDish")
+    void disabledStallAndRevokedSessionCannotChangeSupply() throws Exception {
+        db.update("INSERT INTO canteen(id,name) VALUES (51,'Supply')");
+        db.update("INSERT INTO stall(id,canteen_id,name) VALUES (51,51,'Supply')");
+        db.update("INSERT INTO dish_archive(id,dish_name,category) VALUES (51,'Noodles','Test')");
+        db.update("INSERT INTO stall_dish(id,stall_id,dish_archive_id,price_cents) VALUES (51,51,51,800)");
+        db.update("""
+                INSERT INTO account(id,account_type,role,nickname,bound_canteen_id,bound_stall_id)
+                VALUES (51,'INTERNAL','STALL_STAFF','Supply',51,51)
+                """);
+        String staff = session(51, AccountRole.STALL_STAFF, "MP_WEIXIN");
+        String path = "/staff/stall-dishes/51/supply";
+        String soldOut = "{\"supplyStatus\":\"SOLD_OUT\"}";
+        String available = "{\"supplyStatus\":\"AVAILABLE\"}";
+        expect(json(path, soldOut).header("Authorization", staff), 200, 0);
+        db.update("UPDATE stall SET status='INACTIVE' WHERE id=51");
+        expect(json(path, available).header("Authorization", staff), 403, 403);
+        db.update("UPDATE stall SET status='ACTIVE' WHERE id=51");
+        String status = "/admin/accounts/51/status";
+        expect(as(Actor.OPERATOR, json(status, "{\"status\":\"DISABLED\"}")), 200, 0);
+        expect(json(path, available).header("Authorization", staff), 403, 1003);
+        expect(as(Actor.OPERATOR, json(status, "{\"status\":\"ACTIVE\"}")), 200, 0);
+        expect(json(path, available).header("Authorization", staff), 401, 401);
+        assertEquals(1, number("SELECT COUNT(*) FROM stall_dish WHERE id=51 AND supply_status='SOLD_OUT' AND version=1"));
+        expect(json(path, available).header("Authorization", session(51, AccountRole.STALL_STAFF)), 200, 0);
+        assertEquals(1, number("SELECT COUNT(*) FROM stall_dish WHERE id=51 AND supply_status='AVAILABLE' AND version=2"));
+    }
+
+    @Test
+    void ticketNotificationsKeepRecipientScopeAcrossPagesAndReadFilters() throws Exception {
+        db.update("""
+                INSERT INTO account(id,account_type,role,nickname)
+                VALUES (52,'STUDENT','STUDENT','A'), (53,'STUDENT','STUDENT','B')
+                """);
+        notifications.notify(52L, 101L, NotificationBizType.TICKET_REPLIED, "reply", "first");
+        notifications.notify(53L, 102L, NotificationBizType.TICKET_REPLIED, "reply", "private");
+        notifications.notify(52L, 103L, NotificationBizType.TICKET_REJECTED, "rejected", "last");
+        String owner = session(52, AccountRole.STUDENT);
+        String path = "/notifications?size=1";
+        JsonNode second = data(get(path + "&page=2").header("Authorization", owner));
+        assertEquals(2, second.required("total").asInt());
+        assertEquals(2, second.required("unreadCount").asInt());
+        assertEquals(101, second.required("records").required(0).required("ticketId").asInt());
+        long id = second.required("records").required(0).required("id").asLong();
+        expect(post("/notifications/" + id + "/read").header("Authorization", owner), 200, 0);
+        JsonNode read = data(get(path + "&isRead=true").header("Authorization", owner));
+        assertEquals(1, read.required("total").asInt());
+        assertEquals(1, read.required("unreadCount").asInt());
+        assertEquals(101, read.required("records").required(0).required("ticketId").asInt());
+        JsonNode unread = data(get(path + "&isRead=false").header("Authorization", owner));
+        assertEquals(1, unread.required("total").asInt());
+        assertEquals(103, unread.required("records").required(0).required("ticketId").asInt());
+    }
+
+    @Test
+    void ticketNotificationJoinsCallingTransaction(@Autowired TransactionTemplate transaction) {
+        String count = "SELECT COUNT(*) FROM notification WHERE receiver_id=12 AND ticket_id=104";
+        assertEquals(0, number(count));
+        transaction.executeWithoutResult(status -> {
+            notifications.notify(12L, 104L, NotificationBizType.TICKET_REPLIED, "reply", "rollback");
+            assertEquals(1, number(count));
+            status.setRollbackOnly();
+        });
+        assertEquals(0, number(count));
     }
 
     static boolean hasReview() {

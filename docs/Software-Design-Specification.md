@@ -23,7 +23,7 @@
 为避免文档与代码仓库脱节，本规约严格区分**当前已落地骨架**与**概要设计目标态**：
 
 - **已落地骨架（`main` 基线）**：Spring Boot 4.1.2 后端工程（含 `ApiResponse`、`ErrorCode`、`BizException`、`GlobalExceptionHandler`、`PingController` 与 `MockMvc` 单元测试）、uni-app 前端双端工程（含 `src/request/index.ts`、`src/api/ping.ts`、Vite `/api` 代理）、Docker Compose MySQL 8.4 配置及 GitHub Actions 双端 CI 流水线。
-- **账号与公共层**已随 #24 合入主线，包含账号、通知、Spring Security + JWT 和 V2。V3～V6 迁移、P2～P5 的业务功能及跨域联调待推进。
+- **当前交付范围**　主线已包含账号、会话、通知和鉴权（V2），以及食堂、档口和菜品目录（V3）。V4～V6 及完整跨域联调按[里程碑](MILESTONES.md)推进。
 - **演进扩展位（Phase 2 按阈值接入）**：RabbitMQ、Redis、对象存储（OSS）与 `springdoc-openapi`；当前 `backend/pom.xml` 中均未引入，本文明确其接入时机与边界。
 
 ---
@@ -32,7 +32,7 @@
 
 ### 2.1 总体分层架构
 
-食见采用前后端分离的四层模块化单体架构：多端接入层基于 uni-app 一套代码编译输出 H5（兼容移动端与 PC 宽屏）与微信小程序；接入代理层在开发期由 Vite 代理转发 `/api`，生产期由 Nginx 终止 TLS 并反代；后端应用层在单一 Spring Boot 进程内按业务域隔离为五个自治模块，并通过 MyBatis-Plus 与 MySQL 8.4 完成事务持久化；外部集成点为微信开放平台授权接口，同时为 RabbitMQ、Redis 与对象存储预留演进接口位。
+食见采用前后端分离的四层模块化单体架构：多端接入层基于 uni-app 一套代码编译输出 H5（兼容移动端与 PC 宽屏）与微信小程序；接入代理层在开发期由 Vite 代理转发 `/api`，生产期由入口网关终止 TLS，容器内 Nginx 提供 H5 和反向代理；后端应用层在单一 Spring Boot 进程内按业务域隔离为五个自治模块，并通过 MyBatis-Plus 与 MySQL 8.4 完成事务持久化；外部集成点为微信开放平台授权接口，同时为 RabbitMQ、Redis 与对象存储预留演进接口位。
 
 ![食见 FoodView 系统总体架构图](assets/sds/system-architecture.png)
 
@@ -45,13 +45,13 @@
 | **前端网络层** | 自封装 `src/request/index.ts` | 基于 `uni.request` | 已落地，含会话拦截 | 页面严禁直调 `uni.request` 或 DOM API；H5 使用相对路径 `/api` 规避硬编码主机名，小程序通过 `VITE_API_BASE` 指向已备案 HTTPS 域名。 |
 | **后端应用框架** | Java + Spring Boot（模块化单体） | JDK `25` / Spring Boot `4.1.2` / Maven `3.10` | 已落地 | 团队熟悉度高、生态完善；Boot 4.1 提供 `spring-boot-starter-webmvc` 与 `spring-boot-starter-flyway`，支持本地声明式事务与低成本单元测试；Maven 为唯一构建工具。 |
 | **认证与授权** | Spring Security + OAuth2 Resource Server（JWT） | `spring-boot-starter-security` + `spring-boot-starter-security-oauth2-resource-server` | 鉴权底座已落地 | 使用 Spring 官方内置 `NimbusJwtEncoder` 签发与资源服务器验签，避免引入第三方 `jjwt` 维护风险；JWT 有效期 7 天，服务端在 `user_session` 记录签发与吊销；数据范围不写进 Token，由 `DataScopeChecker` 实时查库防越权。 |
-| **数据访问与迁移** | MyBatis-Plus + Flyway | MyBatis-Plus `3.5.18` / Flyway | 已落地至 V2 | 简单 CRUD 复用 `BaseMapper` 与分页插件，复杂聚合看板 SQL 落盘至 `resources/mapper/*.xml` 便于审查与调优；禁用 `ddl-auto`，所有表结构变更走递增 Flyway 脚本并坚持空库重放校验。 |
+| **数据访问与迁移** | MyBatis-Plus + Flyway | MyBatis-Plus `3.5.18` / Flyway | 已落地至 V3 | 简单 CRUD 复用 `BaseMapper` 与分页插件，复杂聚合看板 SQL 落盘至 `resources/mapper/*.xml` 便于审查与调优；禁用 `ddl-auto`，所有表结构变更走递增 Flyway 脚本并坚持空库重放校验。 |
 | **关系型数据库** | MySQL（Docker 容器化） | MySQL `8.4`（`utf8mb4_0900_ai_ci`） | 已落地 | 支持高并发事务、复合索引与窗口/聚合查询；单库足以支撑 1 万学生 / 日均 5 万请求 / 峰值 100 QPS 的课程设计量级。 |
 | **外部集成点** | 微信开放平台 `jscode2session` | HTTPS 服务端调用 | 客户端已实现，真实微信联调待验 | 满足学生免填表微信授权登录（`FR-611`）；服务端使用 `code + appid + secret` 换取 `openid`，失败或用户拒绝时清晰降级为访客只读态（`UC-601` 备选流 2a/2b、`SRS §3.3`）。 |
 | **异步消息中间件** | **RabbitMQ** | 演进组件（Phase 2） | 未引入（预留演进位） | 一期（100 QPS）采用 `@Scheduled` 扫表 + Spring `ApplicationEventPublisher` 处理 48h/72h 超时、7 天自动关闭与试供到期，避免 5 人团队维护 Broker 集群；待接入微信订阅消息异步推送、需要秒级精准延迟队列（TTL + 死信交换机 DLX）或演进微服务事件解耦时平滑引入。 |
 | **缓存与防刷** | **Redis** | 演进组件（Phase 2） | 未引入（预留演进位） | 一期 1 万学生规模下 MySQL 索引查询可满足 `P95 <= 500ms`；当看板重查询或高频投票出现热点压力时，引入 Redis 缓存菜品档案摘要与看板聚合结果，并提供滑动窗口限流。 |
 | **对象存储** | **阿里云 OSS（S3 兼容抽象）** | 演进组件（P1 `FR-218`） | 未引入（预留演进位） | 一期不将图片落盘至应用容器本地磁盘（防止容器重建丢图且难以多副本扩展）；实现 P1 附图评价时定义 `ObjectStorageService` 接口并接入 OSS 直传或服务端签名 URL。 |
-| **接口文档与契约** | **springdoc-openapi + openapi-typescript** | 候选工具 | 未引入（人工契约先行） | 当前以 `docs/API-Contract.md` 为唯一契约源；待 P1 业务 Controller 落地后引入 `springdoc-openapi` 自动生成 OpenAPI 3 JSON，并在开发 profile 暴露 Swagger UI 辅助联调。 |
+| **接口文档与契约** | **springdoc-openapi + openapi-typescript** | 候选工具 | 未引入（人工契约先行） | 当前以 `docs/API-Contract.md` 为唯一契约源；后续若团队决定接入，可使用 `springdoc-openapi` 自动生成 OpenAPI 3 JSON，并在开发 profile 暴露 Swagger UI 辅助联调。 |
 
 ---
 
@@ -107,7 +107,7 @@ com.foodview.<domain>
 
 ### 4.1 实体关系模型（ER 图）
 
-数据库名统一为 `foodview`，字符集 `utf8mb4`、排序规则 `utf8mb4_0900_ai_ci`，时区统一 `Asia/Shanghai`。全库共 19 张核心业务表，与需求分析核心领域类图（`docs/models/dish-domain.puml`）一一映射，按 `docs/PLAN.md` 约定从 `V2__account.sql` 起按负责人拆分为 `V2__account.sql ~ V5__cocreation.sql`（`V1` 预留基线位，`V6__analytics.sql` 用于补充分析型复合索引与演示基准脚本）：
+数据库名统一为 `foodview`，字符集 `utf8mb4`、排序规则 `utf8mb4_0900_ai_ci`，时区统一 `Asia/Shanghai`。目标设计包含 19 张核心业务表。V2 与 V3 已建立其中 8 张。按 [PLAN.md](PLAN.md) 分工，V1 预留，V2～V5 按业务域建表，V6 计划补充分析索引和演示基准脚本。
 
 ![食见 FoodView 数据库核心 ER 图](assets/sds/database-er.png)
 
@@ -187,26 +187,26 @@ com.foodview.<domain>
 
 ![食见 FoodView 开发环境与生产部署架构图](assets/sds/deployment-architecture.png)
 
-- **本地开发环境**：应用进程驻留宿主机以保持 Vite 热更新与 Spring Boot 快速重启（`mvn spring-boot:run` 监听 `8080`，H5 Vite 监听 `5173` 并代理 `/api`，微信小程序开发者工具直连 `http://localhost:8080/api`）；仅 MySQL 8.4 运行在 Docker 容器中（`docker-compose.yml`，命名卷 `foodview-mysql-data`）。凡涉及 Flyway 表结构变更，提交 PR 前必须执行 `docker compose down -v && docker compose up -d` 完成空库重放校验。
-- **生产单机容器化部署**：待获取云服务器后新增 `backend/Dockerfile` 与 `docker-compose.prod.yml`。公网仅开放 Nginx 的 `80/443` 端口（TLS 终止后同时托管 H5 静态构建产物并反向代理 `/api/**` 至内网 `foodview-backend:8080`，屏蔽非 `/api/actuator/health` 路径）；MySQL 容器仅绑定 Docker 内网不暴露公网端口，宿主机通过定时 `mysqldump` 每日冷备；微信小程序真机配置已备案 HTTPS 合法域名。
+- **本地开发环境**：应用进程驻留宿主机以保持 Vite 热更新与 Spring Boot 快速重启（`mvn spring-boot:run` 监听 `8080`，H5 Vite 监听 `5173` 并代理 `/api`，微信小程序开发者工具直连 `http://localhost:8080/api`）；仅 MySQL 8.4 运行在 Docker 容器中（`docker-compose.yml`，命名卷 `foodview-mysql-data`）。迁移校验使用独立的 Testcontainers MySQL 8.4 空库。在 `backend/` 运行 `./mvnw -B -DskipUTs=true verify`，开发卷保持原样。
+- **单机部署骨架**　[#25](https://github.com/tju-se-design/foodview/pull/25) 已提供前后端 Dockerfile、`docker-compose.prod.yml` 与恢复脚本。Compose 只发布 Nginx 的 HTTP 端口，容器内代理 `/api/`，管理端点仅放行 `/api/actuator/health`。上图的公网 HTTPS 入口和每日备份调度需要运维另行配置，完整验收安排在 `v0.3`。
 - **敏感凭据注入**：生产环境的 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD`、`JWT_SECRET`、`WECHAT_APP_ID`、`WECHAT_APP_SECRET` 全部通过容器环境变量注入，严禁出现在代码库或镜像层中。
 
 ### 5.1 部署节点、制品与网络拓扑清单
 
 | 节点 / 构造型 | 部署位置与运行环境 | 承载制品（`<<artifact>>`） | 通信协议与开放端口 | 安全与容错边界 |
 | --- | --- | --- | --- | --- |
-| `<<device>>` 学生/访客终端 | 用户手机浏览器或 PC 浏览器 | 远程加载 H5 SPA（`frontend/dist/build/h5`） | `HTTPS :443` 访问 Nginx | 仅访问公开面与已鉴权接口；生产包构建期已剔除开发测试登录 |
+| `<<device>>` 学生/访客终端 | 用户手机浏览器或 PC 浏览器 | 远程加载 H5 SPA（`frontend/dist/build/h5`） | `HTTPS :443` 访问公网入口 | 仅访问公开面与已鉴权接口；生产包构建期已剔除开发测试登录 |
 | `<<device>>` 微信小程序客户端 | 微信 App 运行时（近两年主流基础库） | 微信小程序主包（`<= 2MB`，`SRS C1`）+ 分包 | `HTTPS :443` 访问已备案域名 | 小程序后台配置合法 `request` 域名；拒绝授权降级为访客只读 |
-| `<<device>>` Linux 云服务器 | 单机 Ubuntu + Docker Engine | `docker-compose.prod.yml`（网桥 `foodview-net`） | 宿主机防火墙仅开放 `80/443` | 严禁暴露 `8080` 与 `3306` 至公网；凭据通过宿主机 `.env` 注入 |
-| `<<executionEnvironment>>` Nginx 容器 | 云服务器 Docker 内网 | H5 静态构建包 + TLS 1.3 证书配置 | 入站 `80 -> 443`；出站 `HTTP :8080` | 托管静态资源，`/api/**` 反代后端，屏蔽除 `/api/actuator/health` 外的管理端点 |
-| `<<executionEnvironment>>` `foodview-backend` 容器 | 云服务器 Docker 内网 | `app.jar`（JDK 25 / Spring Boot 4.1）+ Flyway `V2~V6` | 仅监听内网 `:8080`；出站 `JDBC :3306` & `HTTPS :443` | 启动时自动执行 Flyway 迁移；定时任务幂等运行；提供 `/api/actuator/health` 探针 |
-| `<<executionEnvironment>>` MySQL 8.4 容器 | 云服务器 Docker 内网 | `foodview` 库（`utf8mb4_0900_ai_ci`）+ 宿主机数据盘卷 | 仅允许 `foodview-backend` 访问 `:3306` | 宿主机 `cron` 每日 `mysqldump` 冷备至独立备份目录 |
+| `<<device>>` Linux 云服务器 | 单机 Ubuntu + Docker Engine | `docker-compose.prod.yml`（网桥 `foodview-net`） | 宿主机防火墙仅开放 `80/443` | 严禁暴露 `8080` 与 `3306` 至公网；凭据通过宿主机 `.env.prod` 注入 |
+| `<<executionEnvironment>>` Nginx 容器 | 云服务器 Docker 内网 | H5 静态构建包与 `frontend/nginx.conf` | 容器入站 `HTTP :80`，代理后端 `HTTP :8080` | 托管静态资源，`/api/**` 反代后端，屏蔽除 `/api/actuator/health` 外的管理端点 |
+| `<<executionEnvironment>>` `foodview-backend` 容器 | 云服务器 Docker 内网 | `app.jar`（JRE 25 / Spring Boot 4.1）与随版本打包的 Flyway 脚本 | 仅监听内网 `:8080`；出站 `JDBC :3306` & `HTTPS :443` | 启动时自动执行 Flyway 迁移，提供 `/api/actuator/health` 探针 |
+| `<<executionEnvironment>>` MySQL 8.4 容器 | 云服务器 Docker 内网 | `foodview` 库（`utf8mb4_0900_ai_ci`）+ 宿主机数据盘卷 | `:3306` 仅限容器网络 | 运维可定时运行 `scripts/database.sh backup` 生成一致性快照 |
 | `<<external service>>` 微信开放平台 | 外部公网服务（`api.weixin.qq.com`） | `jscode2session` 认证接口 | 后端出站 `HTTPS :443` | 服务端持 `appid/secret` 换取 `openid`；超时或失败返回明确提示并保持访客只读 |
 
 ### 5.2 从零复现与演示环境切换约束
 
-- **本地演示快速启动**：执行 `docker compose up -d` 启动 MySQL 8.4 -> `cd backend && ./mvnw spring-boot:run` 自动完成 Flyway 建表并监听 `8080` -> `cd frontend && pnpm install --frozen-lockfile && pnpm dev:h5` 启动 H5，并通过 `pnpm dev:mp-weixin` 在微信开发者工具打开 `frontend/dist/dev/mp-weixin`。
-- **生产/答辩演练部署**：在 Linux 云服务器配置环境变量（`DB_*`、`JWT_SECRET`、`WECHAT_APP_ID`、`WECHAT_APP_SECRET`）后执行 `docker compose -f docker-compose.prod.yml up -d --build`，通过 `curl https://<domain>/api/actuator/health` 验证 `UP` 状态即可对外提供 H5 与小程序服务。
+- **本地演示**　按[本地启动步骤](DEPLOYMENT.md)分别启动开发库、后端和 H5。运行 `pnpm dev:mp-weixin` 后，用微信开发者工具打开 `frontend/dist/dev/mp-weixin`。
+- **生产与答辩演练**　按[部署手册](DEPLOYMENT.md)配置环境并执行 `docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build`。先验证健康探针、端口隔离和敏感端点，再核对实际登录与业务读取。真机演示还需 HTTPS、合法域名及真实换码验证。
 
 ---
 
