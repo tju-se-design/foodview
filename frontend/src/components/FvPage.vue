@@ -5,7 +5,30 @@
         <text class="fv-page__title">{{ title }}</text>
         <text v-if="subtitle" class="fv-page__subtitle">{{ subtitle }}</text>
       </view>
-      <text v-if="showBack" class="fv-page__back" @click="handleBack">返回</text>
+      <!-- #ifdef H5 -->
+      <button
+        v-if="showBack"
+        type="button"
+        role="button"
+        tabindex="0"
+        class="fv-page__back"
+        @click="handleBack"
+        @keydown.enter.prevent="handleBack"
+        @keydown.space.prevent="handleBack"
+      >
+        返回
+      </button>
+      <!-- #endif -->
+      <!-- #ifndef H5 -->
+      <view
+        v-if="showBack"
+        class="fv-page__back"
+        hover-class="fv-page__back--hover"
+        @tap="handleBack"
+      >
+        返回
+      </view>
+      <!-- #endif -->
     </view>
     <view class="fv-page__body">
       <slot />
@@ -52,8 +75,21 @@ function handleBack() {
 
 .fv-page__back {
   padding: var(--fv-space-xs, 12rpx) var(--fv-space-sm, 20rpx);
+  margin: 0;
+  border: 0;
+  background: transparent;
   font-size: var(--fv-font-sm, 26rpx);
+  line-height: 1.4;
   color: var(--fv-accent, #2563eb);
+  cursor: pointer;
+}
+
+.fv-page__back::after {
+  border: 0;
+}
+
+.fv-page__back--hover {
+  opacity: 0.7;
 }
 
 .fv-page__body {
