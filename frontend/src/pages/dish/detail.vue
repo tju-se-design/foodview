@@ -26,6 +26,9 @@
         <button v-if="auth.role === 'STUDENT'" class="fv-action" @click="openFeedback">我的反馈</button>
         <button class="fv-action" @click="openCanteen">查看食堂</button>
       </view>
+      <FvCard>
+        <FvWantVote :archive-id="dish.dishArchiveId" />
+      </FvCard>
       <text class="fv-section-title">本档口公开评价</text>
       <view v-for="(review, index) in reviews" :key="index" class="fv-card">
         <text class="fv-label">{{ review.authorNickname }}{{ review.isEdited ? " · 已编辑" : "" }}</text>
@@ -51,6 +54,8 @@ import { onLoad, onShow, onUnload } from "@dcloudio/uni-app";
 import { getDish, listPublicDishReviews, type Dish, type DishScores, type PublicDishReview } from "@/api/dish";
 import { ApiError } from "@/request";
 import { useAuthStore } from "@/stores/auth";
+import FvCard from "@/components/FvCard.vue";
+import FvWantVote from "@/components/FvWantVote.vue";
 import FvRatingSummary from "./components/FvRatingSummary.vue";
 import { priceLabel, supplyLabels } from "@/utils/catalog";
 

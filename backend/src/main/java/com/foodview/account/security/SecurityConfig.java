@@ -53,7 +53,7 @@ public class SecurityConfig {
                         // FR-512 访客与全员公开只读面
                         .requestMatchers(HttpMethod.GET,
                                 "/canteens", "/canteens/*",
-                                "/dishes/search", "/dishes/*/compare",
+                                "/dishes/search", "/dishes/*/want-vote", "/dishes/*/compare",
                                 "/stall-dishes/*", "/stall-dishes/*/reviews",
                                 "/proposals", "/co-creation/rankings"
                         ).permitAll()
