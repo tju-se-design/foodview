@@ -1,0 +1,51 @@
+/* 食见公共 UI 基座：纯 CSS 变量 + 宽屏断点，H5 与微信小程序共用。 */
+:root,
+page {
+  --fv-primary: #0f172a;
+  --fv-accent: #2563eb;
+  --fv-success: #15803d;
+  --fv-warning: #b45309;
+  --fv-danger: #b91c1c;
+  --fv-text: #0f172a;
+  --fv-text-secondary: #475569;
+  --fv-text-muted: #64748b;
+  --fv-bg: #f8fafc;
+  --fv-surface: #ffffff;
+  --fv-border: #cbd5e1;
+  --fv-radius: 12rpx;
+  --fv-space-xs: 12rpx;
+  --fv-space-sm: 20rpx;
+  --fv-space-md: 28rpx;
+  --fv-space-lg: 40rpx;
+  --fv-font-xs: 22rpx;
+  --fv-font-sm: 26rpx;
+  --fv-font-base: 28rpx;
+  --fv-font-lg: 34rpx;
+  --fv-font-xl: 40rpx;
+  --fv-page-width: 960rpx;
+}
+
+page {
+  background-color: var(--fv-bg);
+  color: var(--fv-text);
+  font-size: var(--fv-font-base);
+}
+
+.fv-ui-container {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--fv-page-width);
+  margin: 0 auto;
+  padding: var(--fv-space-md);
+}
+
+@media (min-width: 768px) {
+  :root,
+  page {
+    --fv-page-width: 1120px;
+  }
+
+  .fv-ui-container {
+    padding: 32px 24px;
+  }
+}

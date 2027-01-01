@@ -9,4 +9,6 @@ onLaunch(() => {
 onShow(() => {});
 onHide(() => {});
 </script>
-<style></style>
+<style>
+@import "./styles/theme.css";
+</style>
