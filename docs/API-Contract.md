@@ -355,6 +355,7 @@ Map<Long, ReviewVO.Scores> summarizeArchives(Collection<Long> dishArchiveIds)
 | `GET` | `/api/dishes/{archiveId}/want-vote` | 查询档案总票数和本人投票状态 | `VISITOR`（全部） | Path: `archiveId` | `400`, `401`, `403`, `2003`, `501` |
 | `PUT` | `/api/dishes/{archiveId}/want-vote` | 学生投想尝票，每人每个档案一票 | `STUDENT` | Path: `archiveId` | `400`, `401`, `403`, `2003`, `4001`, `501` |
 | `DELETE` | `/api/dishes/{archiveId}/want-vote` | 学生撤销本人的想尝票 | `STUDENT` | Path: `archiveId` | `400`, `401`, `403`, `404`, `2003`, `501` |
+| `GET` | `/api/proposals/matches` | 提交前查询同名菜品档案 | `STUDENT` | Query: `proposedName` | `400`, `401`, `403` |
 | `POST` | `/api/proposals` | 学生提交新品建议（进入 `PENDING` 待运营审核） | `STUDENT` | `{ "proposedName": "番茄肥牛米线", "expectedStallId": 5, "description": "..." }` | `400`, `401`, `403`, `501` |
 | `GET` | `/api/proposals` | 分页查看已审核通过的新品建议列表及票数 | `VISITOR`（全部） | Query: `page`, `size`, `sortBy` | `400` |
 | `POST` | `/api/ops/proposals/{id}/audit` | 审核新品建议并通知提交人 | `OPERATOR` | `{ "decision": "APPROVED" }` | `400`, `401`, `403`, `1003`, `1004`, `404`, `409`, `500`, `501` |
@@ -380,8 +381,10 @@ Map<Long, ReviewVO.Scores> summarizeArchives(Collection<Long> dishArchiveIds)
 
 **新品建议提交与投票（FR-322）**
 
+- 提交前按菜名查询，去除首尾空白后返回最多 5 个同名有效档案（`id`、`dishName`、`category`）。学生可按档案 ID 投想尝票，也可继续提交。查询不写入建议或票数。高度相似的判定规则待确认。
+- 通过食堂列表和食堂详情按名称选择启用的档口，选择“不限档口”时省略 `expectedStallId`。原档口已停用时建议仍可见，档口及食堂名称为空。
 - 提交时菜名和描述去除首尾空白后分别限 1～64 和 1～500 个 Unicode 码点。成功返回建议 ID，初始状态为 `PENDING`。期望档口可不填。指定档口时仅接受启用的档口，档口表未就绪时返回 `501`。
-- 列表仅返回 `APPROVED`。默认第 1 页，每页 20 条，最多 100 条。`sortBy=LATEST` 按审核时间倒序，`VOTES` 优先按票数倒序，再按审核时间倒序，时间相同按 ID 倒序。每条包含 `id`、`proposedName`、`description`、`expectedStallId`、`voteCount` 和当前学生的 `voted`，访客及其他角色的 `voted` 为 false。
+- 列表仅返回 `APPROVED`。默认第 1 页，每页 20 条，最多 100 条。`sortBy=LATEST` 按审核时间倒序，`VOTES` 优先按票数倒序，再按审核时间倒序，时间相同按 ID 倒序。每条包含 `id`、`proposedName`、`description`、`expectedStallId`、`expectedCanteenName`、`expectedStallName`、`voteCount` 和当前学生的 `voted`，访客及其他角色的 `voted` 为 false。
 - 学生只能操作自己的建议票。建议未通过审核时投撤票均返回 HTTP 409、业务码 4002。重复投票返回 409，建议不存在或撤销本人未投的票返回 404。成功时返回空数据。
 
 **新品建议审核（FR-322，UC-303）**
@@ -465,7 +468,7 @@ curl.exe -i -X POST http://localhost:8080/api/reviews -H "Content-Type: applicat
 - **骨架与账号域**包含 `GET /api/ping`、`GET /api/actuator/health` 和 §3.1 的 9 个业务接口。本分支的 `MockMvc` 用例覆盖账号请求校验、角色限制和错误信封。MySQL 8.4 上的 `AccountFlywayIT` 来自 [CI 分支 #28](https://github.com/tju-se-design/foodview/pull/28)，组合验证条件见 §5.1。
 - **双端验证**　[#24 评审记录](https://github.com/tju-se-design/foodview/pull/24) 对应原版模拟器流程。新版本在 H5 验证了登录返回、改密和一次性凭据弹窗。微信开发者工具已验证内部登录、终端审计和标读后重查，自动导航出现超时，仍需人工核对自然返回和原生弹窗。
 - **P4 想尝票（3 个）** `WantVoteIT` 覆盖跨档口计票、学生权限、撤销后重投及并发投撤。详情页按档案 ID 加载票数和本人状态。
-- **P4 新品建议提交、列表及投撤票（4 个）** `ProposalFlowIT` 覆盖建议审核及通知、列表可见性、投撤票并发与想尝票隔离。
+- **P4 新品建议匹配、提交、列表及投撤票（5 个）** `ProposalFlowIT` 覆盖档口名称、同名提示、建议审核及通知、列表可见性、投撤票并发与想尝票隔离。
 - **P4 新品建议审核（1 个）** 已实现 `POST /api/ops/proposals/{id}/audit`。`ProposalReviewControllerTest` 和 `ProposalReviewServiceTest` 覆盖权限、参数校验、状态流转和通知。使用合成账号和独立的 MySQL 8.4 测试表进行 HTTP 联调，确认两名运营并发审核只产生一条通知，通知写入失败时建议仍为 `PENDING`。审核页面联调待验证。
 - **P3 首评与反馈列表（3 个）** 已实现 `POST /api/reviews`、`GET /api/stall-dishes/{stallDishId}/reviews` 和 `GET /api/my/feedback-tickets`，字段及均分服务见 §3.4。`ReviewServiceIT` 在隔离的 MySQL 8.4 中执行 V2 至 V4，覆盖参数、实时权限、防重并发、事务回滚、分页与隐私、上海跨日和下架历史评分；`ReviewSummaryServiceTest` 覆盖单个及批量查询约定。复现：Docker 运行时，在 `backend/` 执行 `mvn -B verify`（JDK 25；无 Maven 时用 `./mvnw`）。`DishControllerTest` 与 `ReviewServiceIT` 验证详情和搜索的真实均分组装。前端及 H5 验收见 §5.5；微信开发者工具与真机尚未验收。
 - **其余接口清单**（P2 条目尚未同步 #32 的合并结果，P2 实现范围以该 PR 和代码为准）

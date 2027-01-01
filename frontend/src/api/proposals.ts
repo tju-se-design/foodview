@@ -1,3 +1,4 @@
+import type { DishArchive } from "@/api/dish";
 import { request } from "@/request";
 
 export interface Proposal {
@@ -5,6 +6,8 @@ export interface Proposal {
   proposedName: string;
   description: string;
   expectedStallId: number | null;
+  expectedCanteenName: string | null;
+  expectedStallName: string | null;
   voteCount: number;
   voted: boolean;
 }
@@ -13,6 +16,10 @@ export function listProposals(page: number, sort: "LATEST" | "VOTES") {
   return request<{ records: Proposal[]; total: number }>(
     `/proposals?page=${page}&size=10&sortBy=${sort}`,
   );
+}
+
+export function matchProposals(proposedName: string) {
+  return request<DishArchive[]>("/proposals/matches", { data: { proposedName } });
 }
 
 export function submitProposal(proposedName: string, description: string, expectedStallId?: number) {

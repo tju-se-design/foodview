@@ -13,11 +13,14 @@ import com.foodview.cocreation.vo.ProposalVO;
 import com.foodview.common.api.ErrorCode;
 import com.foodview.common.api.PageResult;
 import com.foodview.common.exception.BizException;
+import com.foodview.dish.service.DishService;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
 
 @Service
 public class ProposalService {
@@ -27,13 +30,25 @@ public class ProposalService {
     private final ProposalVoteMapper votes;
     private final DataScopeChecker scope;
     private final JdbcClient jdbc;
+    private final DishService dishes;
 
     public ProposalService(DishProposalMapper proposals, ProposalVoteMapper votes,
-                           DataScopeChecker scope, JdbcClient jdbc) {
+                           DataScopeChecker scope, JdbcClient jdbc, DishService dishes) {
         this.proposals = proposals;
         this.votes = votes;
         this.scope = scope;
         this.jdbc = jdbc;
+        this.dishes = dishes;
+    }
+
+    // 仅提示同名档案，匹配时不写建议，也不替学生投票。
+    public List<ProposalVO.Match> matches(long userId, String jti, String proposedName) {
+        requireStudent(userId, jti);
+        var name = text(proposedName, 64);
+        return dishes.findArchives(userId, jti, name, 1, 5).records().stream()
+                .filter(archive -> name.equals(archive.dishName()))
+                .map(archive -> new ProposalVO.Match(archive.id(), archive.dishName(), archive.category()))
+                .toList();
     }
 
     @Transactional

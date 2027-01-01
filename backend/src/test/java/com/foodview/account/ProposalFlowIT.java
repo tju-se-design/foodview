@@ -172,10 +172,43 @@ class ProposalFlowIT {
         } else {
             db.update("INSERT INTO canteen(id,name) VALUES (1,'C')");
             db.update("INSERT INTO stall(id,canteen_id,name,status) VALUES(1,1,'A','ACTIVE'),(2,1,'B','INACTIVE')");
-            data(as(Actor.AUTHOR, submit("A", "B", 1L)));
+            var id = data(as(Actor.AUTHOR, submit("A", "B", 1L))).asLong();
+            approve(id);
+            var row = data(get("/proposals")).path("records").get(0);
+            assertEquals("C", row.path("expectedCanteenName").asText());
+            assertEquals("A", row.path("expectedStallName").asText());
+            db.update("UPDATE stall SET status='INACTIVE' WHERE id=1");
+            var after = data(get("/proposals")).path("records").get(0);
+            assertEquals(id, after.path("id").asLong());
+            assertTrue(!after.hasNonNull("expectedStallName"));
             expect(as(Actor.AUTHOR, submit("A", "B", 2L)), 400, 400);
         }
         create();
+    }
+
+    @Test
+    void matchesOnlyActiveNamesWithoutSubmittingOrVoting() throws Exception {
+        db.update("""
+                INSERT INTO dish_archive(id,dish_name,category,status) VALUES
+                (710,'牛肉面','面食','ACTIVE'),(711,'牛肉面','旧档案','MERGED'),
+                (712,'红烧牛肉面','面食','ACTIVE'),(713,'牛肉面','小吃','ACTIVE')
+                """);
+        String path = "/proposals/matches";
+        expect(get(path).param("proposedName", "牛肉面"), 401, 401);
+        expect(as(Actor.STAFF, get(path).param("proposedName", "牛肉面")), 403, 403);
+        expect(as(Actor.AUTHOR, get(path).param("proposedName", " ")), 400, 400);
+        expect(as(Actor.AUTHOR, get(path).param("proposedName", "面".repeat(65))), 400, 400);
+        var matches = data(as(Actor.AUTHOR, get(path).param("proposedName", " 牛肉面 ")));
+        assertEquals(2, matches.size());
+        assertEquals(710, matches.get(0).path("id").asLong());
+        assertEquals(713, matches.get(1).path("id").asLong());
+        assertEquals(0, data(as(Actor.AUTHOR, get(path).param("proposedName", "牛肉"))).size());
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM dish_proposal", Integer.class));
+        assertEquals(0, db.queryForObject("SELECT COUNT(*) FROM want_vote", Integer.class));
+        data(as(Actor.AUTHOR, put("/dishes/710/want-vote")));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM want_vote", Integer.class));
+        data(as(Actor.AUTHOR, submit("牛肉面", "不同做法", null)));
+        assertEquals(1, db.queryForObject("SELECT COUNT(*) FROM dish_proposal WHERE review_status='PENDING'", Integer.class));
     }
 
     @Test

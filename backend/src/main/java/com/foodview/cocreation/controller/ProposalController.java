@@ -8,6 +8,7 @@ import com.foodview.common.api.ApiResponse;
 import com.foodview.common.api.PageResult;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -22,6 +23,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/proposals")
 public class ProposalController {
@@ -29,6 +32,13 @@ public class ProposalController {
 
     public ProposalController(ProposalService service) {
         this.service = service;
+    }
+
+    @GetMapping("/matches")
+    @PreAuthorize("hasRole('STUDENT')")
+    public ApiResponse<List<ProposalVO.Match>> matches(@AuthenticationPrincipal Jwt jwt,
+                                                       @RequestParam @NotBlank String proposedName) {
+        return ApiResponse.ok(service.matches(CurrentUser.accountId(jwt), CurrentUser.jti(jwt), proposedName));
     }
 
     @PostMapping
