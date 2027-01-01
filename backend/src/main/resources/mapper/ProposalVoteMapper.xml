@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.foodview.cocreation.mapper.ProposalVoteMapper">
+    <select id="approved" resultType="com.foodview.cocreation.vo.ProposalVO">
+        SELECT p.id, p.proposed_name, p.description, p.expected_stall_id,
+               (SELECT COUNT(*) FROM proposal_vote v WHERE v.proposal_id = p.id) AS vote_count,
+               EXISTS(SELECT 1 FROM proposal_vote mine WHERE mine.proposal_id = p.id
+                      AND mine.student_id = #{viewer,jdbcType=BIGINT}) AS voted
+        FROM dish_proposal p
+        WHERE p.review_status = 'APPROVED'
+        ORDER BY <if test="byVotes">vote_count DESC,</if> p.audited_at DESC, p.id DESC
+    </select>
+
+    <select id="lockStatus" resultType="java.lang.String">
+        SELECT review_status FROM dish_proposal WHERE id = #{id} FOR UPDATE
+    </select>
+</mapper>
