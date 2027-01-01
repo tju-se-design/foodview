@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Data
@@ -20,5 +21,6 @@ public class StallDishEntity {
     private String listingStatus;
     private LocalDateTime limitedStartAt;
     private LocalDateTime limitedEndAt;
+    private LocalDate lastSuppliedOn;
     private Integer version;
 }

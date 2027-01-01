@@ -2,6 +2,7 @@ package com.foodview.dish.service;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.MybatisXMLMapperBuilder;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.foodview.account.security.DataScopeChecker;
 import com.foodview.common.api.ErrorCode;
@@ -23,7 +24,10 @@ import org.springframework.dao.DuplicateKeyException;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
@@ -42,6 +46,8 @@ import static org.mockito.Mockito.when;
 
 class DishServiceTest {
 
+    private static final LocalDateTime NOW = LocalDateTime.of(2027, 1, 2, 0, 2);
+    private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
     private static final MybatisConfiguration MAPPERS = new MybatisConfiguration();
 
     private final StallDishMapper dishes = mock(StallDishMapper.class);
@@ -49,7 +55,8 @@ class DishServiceTest {
     private final PriceHistoryMapper prices = mock(PriceHistoryMapper.class);
     private final ShopService shops = mock(ShopService.class);
     private final DataScopeChecker dataScope = mock(DataScopeChecker.class);
-    private final DishService service = new DishService(dishes, archives, prices, shops, dataScope);
+    private final DishService service = new DishService(dishes, archives, prices, shops, dataScope,
+            Clock.fixed(NOW.atZone(SHANGHAI).toInstant(), SHANGHAI));
 
     @BeforeAll
     static void loadMapperMetadata() throws IOException {
@@ -211,10 +218,82 @@ class DishServiceTest {
         verify(shops, never()).refreshPriceRange(3L);
     }
 
-    private void prepareDish(int observedPrice, int lockedPrice) {
+    @Test
+    void soldOutIsReviewableOnlyOnItsRecordedServiceDay() {
+        var yesterday = NOW.toLocalDate().minusDays(1);
+        var served = publicDish("SOLD_OUT", yesterday);
+        when(dishes.findPublicDish(11L)).thenReturn(served, served, publicDish("SOLD_OUT", null), publicDish("AVAILABLE", null));
+
+        assertEquals(served, service.requireReviewable(11L, NOW.minusMinutes(3)));
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BizException.class,
+                () -> service.requireReviewable(11L, NOW)).getErrorCode());
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BizException.class,
+                () -> service.requireReviewable(11L, NOW)).getErrorCode());
+        assertEquals("AVAILABLE", service.requireReviewable(11L, NOW).supplyStatus());
+    }
+
+    @Test
+    void savingSoldOutAgainKeepsTheOriginalServiceDay() {
+        var yesterday = NOW.toLocalDate().minusDays(1);
+        var row = prepareDish(1500, 1500);
+        row.setSupplyStatus("SOLD_OUT");
+        row.setLastSuppliedOn(yesterday);
+
+        service.updateSupply(5L, "session", 11L, new DishDTO.Supply(DishDTO.SupplyStatus.SOLD_OUT, null, null));
+
+        assertEquals(yesterday, savedSupplyDay());
+    }
+
+    @Test
+    void savingSoldOutAfterDelayedMidnightExpiryKeepsThePreviousDay() {
+        var row = prepareDish(1500, 1500);
+        row.setSupplyStatus("REGULAR_LIMITED");
+        row.setLimitedStartAt(NOW.toLocalDate().minusDays(1).atTime(23, 0));
+        row.setLimitedEndAt(NOW.toLocalDate().atStartOfDay());
+
+        service.updateSupply(5L, "session", 11L, new DishDTO.Supply(DishDTO.SupplyStatus.SOLD_OUT, null, null));
+
+        assertEquals(NOW.toLocalDate().minusDays(1), savedSupplyDay());
+    }
+
+    @Test
+    void futureWindowDoesNotEraseSupplyThatAlreadyHappenedToday() {
+        prepareDish(1500, 1500);
+        var tomorrow = NOW.plusDays(1);
+        service.updateSupply(5L, "session", 11L,
+                new DishDTO.Supply(DishDTO.SupplyStatus.REGULAR_LIMITED, tomorrow, tomorrow.plusHours(1)));
+        var recorded = savedSupplyDay();
+        var future = publicDish("REGULAR_LIMITED", recorded);
+        when(dishes.findPublicDish(11L)).thenReturn(future);
+
+        assertEquals(NOW.toLocalDate(), recorded);
+        assertEquals(future, service.requireReviewable(11L, NOW));
+    }
+
+    @SuppressWarnings("unchecked")
+    private LocalDate savedSupplyDay() {
+        var captor = ArgumentCaptor.forClass(LambdaUpdateWrapper.class);
+        verify(dishes).update(captor.capture());
+        LambdaUpdateWrapper<StallDishEntity> update = captor.getValue();
+        var assignment = update.getSqlSet().split(",")[0];
+        assertTrue(assignment.startsWith("last_supplied_on="));
+        var key = assignment.substring(assignment.indexOf("paramNameValuePairs.") + "paramNameValuePairs.".length(),
+                assignment.indexOf('}'));
+        return (LocalDate) update.getParamNameValuePairs().get(key);
+    }
+
+    private static DishVO publicDish(String supplyStatus, LocalDate lastSuppliedOn) {
+        var tomorrow = NOW.plusDays(1);
+        return new DishVO(11L, 10L, 7L, 3L, "盖饭", "米饭", null, "一食堂", "砂锅", "二楼", 1500,
+                supplyStatus, "LISTED", tomorrow, tomorrow.plusHours(1), lastSuppliedOn);
+    }
+
+    private StallDishEntity prepareDish(int observedPrice, int lockedPrice) {
         when(dishes.selectById(11L)).thenReturn(dish(observedPrice));
-        when(dishes.findForUpdate(11L)).thenReturn(dish(lockedPrice));
+        var locked = dish(lockedPrice);
+        when(dishes.findForUpdate(11L)).thenReturn(locked);
         when(shops.requireStall(7L)).thenReturn(stall());
+        return locked;
     }
 
     private static ShopVO.Stall stall() {
