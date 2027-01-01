@@ -257,7 +257,7 @@ class ReviewServiceIT {
     }
 
     @Test
-    void unavailableDishIs404ButSoldOutIsStillReviewable() throws Exception {
+    void unavailableDishIs404ButSameDaySoldOutIsReviewable() throws Exception {
         expect(jsonPost(body(999, 4)).header("Authorization", bearer(author)), 404, 2003);
         db.update("UPDATE stall_dish SET listing_status='OFF_SHELF' WHERE id=41");
         expect(jsonPost(body(41, 4)).header("Authorization", bearer(author)), 404, 2003);
@@ -268,6 +268,13 @@ class ReviewServiceIT {
         expect(get("/stall-dishes/41/reviews"), 404, 2003);
         assertEmpty();
         db.update("UPDATE stall SET status='ACTIVE' WHERE id=31");
+        expect(jsonPost(body(41, 4, "HYGIENE")).header("Authorization", bearer(author)), 409, 409);
+        var today = LocalDate.now(JwtService.APP_ZONE);
+        db.update("UPDATE stall_dish SET last_supplied_on=? WHERE id=41", today.minusDays(1));
+        expect(jsonPost(body(41, 4, "HYGIENE")).header("Authorization", bearer(author)), 409, 409);
+        assertEmpty();
+        assertNull(summaries.summarizeArchive(21L));
+        db.update("UPDATE stall_dish SET last_supplied_on=? WHERE id=41", today);
         data(jsonPost(body(41, 4)).header("Authorization", bearer(author)));
     }
 

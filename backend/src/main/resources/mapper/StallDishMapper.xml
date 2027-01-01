@@ -5,7 +5,7 @@
         SELECT sd.id AS stall_dish_id, da.id AS dish_archive_id, s.id AS stall_id, c.id AS canteen_id,
             da.dish_name, da.category, da.description, c.name AS canteen_name, s.name AS stall_name,
             s.floor_location, sd.price_cents, sd.supply_status, sd.listing_status,
-            sd.limited_start_at, sd.limited_end_at
+            sd.limited_start_at, sd.limited_end_at, sd.last_supplied_on
         FROM stall_dish sd
         JOIN dish_archive da ON da.id = sd.dish_archive_id AND da.status = 'ACTIVE'
         JOIN stall s ON s.id = sd.stall_id

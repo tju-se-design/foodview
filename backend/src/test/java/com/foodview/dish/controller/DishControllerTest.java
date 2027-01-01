@@ -83,7 +83,7 @@ class DishControllerTest {
     @Test
     void anonymousSearchReturnsPageAndRejectsBlankKeyword() throws Exception {
         var dish = new DishVO(11L, 10L, 7L, 3L, "黄焖鸡", "米饭", null,
-                "学苑食堂", "砂锅", "二楼", 1500, "AVAILABLE", "LISTED", null, null);
+                "学苑食堂", "砂锅", "二楼", 1500, "AVAILABLE", "LISTED", null, null, null);
         var filter = new DishDTO.SearchFilter("黄焖鸡", null, null, null, null, DishDTO.SearchSort.RELEVANCE);
         when(dishes.search(filter, 1, 20)).thenReturn(new PageResult<>(List.of(dish), 1, 1, 20));
 
@@ -114,9 +114,9 @@ class DishControllerTest {
     @Test
     void detailAndSearchComposeArchiveScoresWithoutChangingTheDishContract() throws Exception {
         var first = new DishVO(11L, 10L, 7L, 3L, "黄焖鸡", "米饭", null,
-                "学苑食堂", "砂锅", "二楼", 1500, "AVAILABLE", "LISTED", null, null);
+                "学苑食堂", "砂锅", "二楼", 1500, "AVAILABLE", "LISTED", null, null, null);
         var second = new DishVO(12L, 10L, 8L, 3L, "黄焖鸡", "米饭", null,
-                "学苑食堂", "盖饭", "一楼", 1600, "SOLD_OUT", "LISTED", null, null);
+                "学苑食堂", "盖饭", "一楼", 1600, "SOLD_OUT", "LISTED", null, null, null);
         var scores = new ReviewVO.Scores(new BigDecimal("4.5"), new BigDecimal("3"),
                 new BigDecimal("2"), new BigDecimal("5"), new BigDecimal("1"));
         when(dishes.requireListed(11L)).thenReturn(first);
@@ -125,6 +125,7 @@ class DishControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.stallDishId").value(11))
                 .andExpect(jsonPath("$.data.dish").doesNotExist())
+                .andExpect(jsonPath("$.data.lastSuppliedOn").doesNotExist())
                 .andExpect(jsonPath("$.data.avgScores.taste").value(4.5))
                 .andExpect(jsonPath("$.data.avgScores.hygiene").value(1));
 
@@ -142,7 +143,7 @@ class DishControllerTest {
     @Test
     void unratedDetailKeepsAnExplicitNullScore() throws Exception {
         when(dishes.requireListed(11L)).thenReturn(new DishVO(11L, 10L, 7L, 3L, "黄焖鸡", "米饭", null,
-                "学苑食堂", "砂锅", "二楼", 1500, "AVAILABLE", "LISTED", null, null));
+                "学苑食堂", "砂锅", "二楼", 1500, "AVAILABLE", "LISTED", null, null, null));
         mvc.perform(get("/stall-dishes/11"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.stallDishId").value(11))

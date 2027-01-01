@@ -15,10 +15,13 @@ import com.foodview.dish.mapper.PriceHistoryMapper;
 import com.foodview.dish.mapper.StallDishMapper;
 import com.foodview.dish.vo.DishVO;
 import com.foodview.shop.service.ShopService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
@@ -30,20 +33,29 @@ public class DishService {
     private static final String OFF_SHELF = DishDTO.ListingStatus.OFF_SHELF.name();
     private static final String AVAILABLE = DishDTO.SupplyStatus.AVAILABLE.name();
     private static final String TRIAL_LIMITED = "TRIAL_LIMITED";
+    private static final ZoneId SUPPLY_ZONE = ZoneId.of("Asia/Shanghai");
 
     private final StallDishMapper dishes;
     private final DishArchiveMapper archives;
     private final PriceHistoryMapper prices;
     private final ShopService shops;
     private final DataScopeChecker dataScope;
+    private final Clock clock;
 
+    @Autowired
     public DishService(StallDishMapper dishes, DishArchiveMapper archives, PriceHistoryMapper prices,
                        ShopService shops, DataScopeChecker dataScope) {
+        this(dishes, archives, prices, shops, dataScope, Clock.system(SUPPLY_ZONE));
+    }
+
+    DishService(StallDishMapper dishes, DishArchiveMapper archives, PriceHistoryMapper prices,
+                ShopService shops, DataScopeChecker dataScope, Clock clock) {
         this.dishes = dishes;
         this.archives = archives;
         this.prices = prices;
         this.shops = shops;
         this.dataScope = dataScope;
+        this.clock = clock;
     }
 
     public PageResult<DishVO> search(DishDTO.SearchFilter filter, long page, long size) {
@@ -66,15 +78,9 @@ public class DishService {
 
     public DishVO requireReviewable(Long id, LocalDateTime now) {
         var dish = requireListed(id);
-        boolean reviewable = switch (dish.supplyStatus()) {
-            case "AVAILABLE", "SOLD_OUT" -> true;
-            case "REGULAR_LIMITED", "TRIAL_LIMITED" -> dish.limitedStartAt() != null
-                    && dish.limitedEndAt() != null
-                    && !dish.limitedStartAt().isAfter(now)
-                    && dish.limitedEndAt().isAfter(now.toLocalDate().atStartOfDay());
-            default -> false;
-        };
-        if (!reviewable) {
+        var today = now.toLocalDate();
+        var currentSupplyDay = supplyDay(dish.supplyStatus(), dish.limitedStartAt(), dish.limitedEndAt(), now);
+        if (!today.equals(currentSupplyDay) && !today.equals(dish.lastSuppliedOn())) {
             throw new BizException(ErrorCode.CONFLICT, "菜品尚未供应或今日未供应，暂不能评价");
         }
         return dish;
@@ -104,6 +110,7 @@ public class DishService {
         dish.setPriceCents(dto.priceCents().intValueExact());
         dish.setListingStatus(LISTED);
         dish.setSupplyStatus(AVAILABLE);
+        dish.setLastSuppliedOn(LocalDate.now(clock));
         try {
             dishes.insert(dish);
         } catch (DuplicateKeyException ex) {
@@ -124,7 +131,7 @@ public class DishService {
             return;
         }
         requireRegular(dish);
-        writeState(id, listingStatus, LISTED.equals(listingStatus) ? AVAILABLE : OFF_SHELF, null, null);
+        writeState(dish, listingStatus, LISTED.equals(listingStatus) ? AVAILABLE : OFF_SHELF, null, null);
         shops.refreshPriceRange(stall.canteenId());
     }
 
@@ -141,7 +148,7 @@ public class DishService {
         var dish = lockDish(id);
         requireListedForWrite(dish);
         requireRegular(dish);
-        writeState(id, LISTED, dto.supplyStatus().name(),
+        writeState(dish, LISTED, dto.supplyStatus().name(),
                 limited ? dto.limitedStartAt() : null, limited ? dto.limitedEndAt() : null);
     }
 
@@ -164,7 +171,7 @@ public class DishService {
         change.setOldPriceCents(dish.getPriceCents());
         change.setNewPriceCents(newPriceCents);
         change.setOperatorId(operatorId);
-        change.setChangedAt(LocalDateTime.now(ZoneId.of("Asia/Shanghai")));
+        change.setChangedAt(LocalDateTime.now(clock));
         prices.insert(change);
         shops.refreshPriceRange(stall.canteenId());
     }
@@ -216,12 +223,34 @@ public class DishService {
         }
     }
 
-    private void writeState(Long id, String listingStatus, String supplyStatus, LocalDateTime start, LocalDateTime end) {
-        dishes.update(Wrappers.<StallDishEntity>lambdaUpdate().eq(StallDishEntity::getId, id)
+    private void writeState(StallDishEntity dish, String listingStatus, String supplyStatus,
+                            LocalDateTime start, LocalDateTime end) {
+        var now = LocalDateTime.now(clock);
+        var previousSupplyDay = supplyDay(dish.getSupplyStatus(), dish.getLimitedStartAt(), dish.getLimitedEndAt(), now);
+        var nextSupplyDay = supplyDay(supplyStatus, start, end, now);
+        var lastSuppliedOn = later(later(dish.getLastSuppliedOn(), previousSupplyDay), nextSupplyDay);
+        dishes.update(Wrappers.<StallDishEntity>lambdaUpdate().eq(StallDishEntity::getId, dish.getId())
+                .set(StallDishEntity::getLastSuppliedOn, lastSuppliedOn)
                 .set(StallDishEntity::getListingStatus, listingStatus)
                 .set(StallDishEntity::getSupplyStatus, supplyStatus)
                 .set(StallDishEntity::getLimitedStartAt, start)
                 .set(StallDishEntity::getLimitedEndAt, end)
                 .setSql("version = version + 1"));
+    }
+
+    private static LocalDate supplyDay(String status, LocalDateTime start, LocalDateTime end, LocalDateTime now) {
+        if (AVAILABLE.equals(status)) {
+            return now.toLocalDate();
+        }
+        if (!("REGULAR_LIMITED".equals(status) || TRIAL_LIMITED.equals(status)) || start == null || end == null
+                || start.isAfter(now)) {
+            return null;
+        }
+        // An end at midnight belongs to the previous service day, even when processed later.
+        return (now.isBefore(end) ? now : end.minusNanos(1)).toLocalDate();
+    }
+
+    private static LocalDate later(LocalDate first, LocalDate second) {
+        return first == null || (second != null && second.isAfter(first)) ? second : first;
     }
 }
