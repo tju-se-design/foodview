@@ -23,8 +23,46 @@
       "style": {
         "navigationBarTitleText": "内部账号管理"
       }
+    },
+    {
+      "path": "pages/tab/canteens",
+      "style": {
+        "navigationBarTitleText": "食堂"
+      }
+    },
+    {
+      "path": "pages/tab/mine",
+      "style": {
+        "navigationBarTitleText": "我的"
+      }
     }
   ],
+  "tabBar": {
+    "color": "#64748b",
+    "selectedColor": "#2563eb",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "pages/index/index",
+        "text": "首页",
+        "iconPath": "static/tabbar/home.png",
+        "selectedIconPath": "static/tabbar/home-active.png"
+      },
+      {
+        "pagePath": "pages/tab/canteens",
+        "text": "食堂",
+        "iconPath": "static/tabbar/canteens.png",
+        "selectedIconPath": "static/tabbar/canteens-active.png"
+      },
+      {
+        "pagePath": "pages/tab/mine",
+        "text": "我的",
+        "iconPath": "static/tabbar/mine.png",
+        "selectedIconPath": "static/tabbar/mine-active.png"
+      }
+    ]
+  },
   "subPackages": [
     {
       "root": "pages/visitor",
