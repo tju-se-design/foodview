@@ -35,20 +35,29 @@ import { priceLabel } from "@/utils/catalog";
 const canteens = ref<Canteen[]>([]);
 const loading = ref(true);
 const error = ref("");
+let requestSeq = 0;
 
 onShow(() => {
   void load();
 });
 
 async function load() {
-  loading.value = true;
+  const seq = ++requestSeq;
+  // Keep an already rendered list visible while refreshing after a tab switch.
+  loading.value = canteens.value.length === 0;
   error.value = "";
   try {
-    canteens.value = await listCanteens();
+    const result = await listCanteens();
+    if (seq !== requestSeq) return;
+    canteens.value = result;
   } catch (cause) {
+    // Ignore stale failures and do not replace a displayed list with an error.
+    if (seq !== requestSeq || canteens.value.length > 0) return;
     error.value = (cause as Error).message;
   } finally {
-    loading.value = false;
+    if (seq === requestSeq) {
+      loading.value = false;
+    }
   }
 }
 

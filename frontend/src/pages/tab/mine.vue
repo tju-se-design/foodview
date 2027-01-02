@@ -16,7 +16,7 @@
     <template v-if="authStore.isLoggedIn">
       <FvCard title="我的记录">
         <template #footer>
-          <button class="fv-mine-action" @click="go('/pages/feedback/mine')">我的反馈</button>
+          <button v-if="showMyFeedback" class="fv-mine-action" @click="go('/pages/feedback/mine')">我的反馈</button>
           <button class="fv-mine-action" @click="go('/pages/account/notifications')">站内通知</button>
         </template>
       </FvCard>
@@ -44,12 +44,15 @@
 
 <script setup lang="ts">
 import { onShow } from "@dcloudio/uni-app";
+import { computed } from "vue";
 import FvPage from "@/components/FvPage.vue";
 import FvCard from "@/components/FvCard.vue";
 import FvEmpty from "@/components/FvEmpty.vue";
 import { useAuthStore } from "@/stores/auth";
 
 const authStore = useAuthStore();
+// pages/feedback/mine.vue rejects any role other than STUDENT.
+const showMyFeedback = computed(() => authStore.isLoggedIn && authStore.role === "STUDENT");
 
 onShow(() => {
   void authStore.refreshMe().catch(() => undefined);
