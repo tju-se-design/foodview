@@ -40,15 +40,17 @@ INSERT INTO stall (id, canteen_id, name, floor_location, open_hours, status) VAL
     (3, 2, '家常菜窗', '二层 A 区', '07:00-21:00', 'ACTIVE'),
     (4, 2, '特色风味窗', '二层 C 区', '10:00-21:00', 'ACTIVE');
 
--- 2. 合成账号：学生 openid 与内部账号用户名对齐 AuthService.DEV_SEEDS
+-- 2. 合成账号：学生 openid 与实际登录入口对齐，内部账号用户名对齐 AuthService.DEV_SEEDS
+--    student_demo 走 dev-login(mockAccountKey=student_demo) -> dev_mock_student_demo
+--    student_lin / student_zhou 走微信 stub(code=student_lin / student_zhou) -> dev_openid_<code>
 --    stall_demo 绑定 1 号食堂 1 号档；stall_demo_2 绑定 2 号食堂 3 号档，便于演示跨档口 403
 INSERT INTO account (
     id, account_type, role, wechat_openid, username, password_hash,
     must_change_password, nickname, bound_canteen_id, bound_stall_id, status
 ) VALUES
     (1, 'STUDENT', 'STUDENT', 'dev_mock_student_demo', NULL, NULL, 0, '食客同学', NULL, NULL, 'ACTIVE'),
-    (2, 'STUDENT', 'STUDENT', 'dev_mock_student_lin', NULL, NULL, 0, '林同学（合成）', NULL, NULL, 'ACTIVE'),
-    (3, 'STUDENT', 'STUDENT', 'dev_mock_student_zhou', NULL, NULL, 0, '周同学（合成）', NULL, NULL, 'ACTIVE'),
+    (2, 'STUDENT', 'STUDENT', 'dev_openid_student_lin', NULL, NULL, 0, '林同学（合成）', NULL, NULL, 'ACTIVE'),
+    (3, 'STUDENT', 'STUDENT', 'dev_openid_student_zhou', NULL, NULL, 0, '周同学（合成）', NULL, NULL, 'ACTIVE'),
     (4, 'INTERNAL', 'OPERATOR', NULL, 'operator_demo', '$2a$10$r19onC2/LLSVXWnMvjtqZOZQy32zldnMKCEl1R4D14diklBd/v0L6', 0, '平台运营', NULL, NULL, 'ACTIVE'),
     (5, 'INTERNAL', 'CANTEEN_ADMIN', NULL, 'canteen_admin_demo', '$2a$10$r19onC2/LLSVXWnMvjtqZOZQy32zldnMKCEl1R4D14diklBd/v0L6', 0, '一食堂管理员', 1, NULL, 'ACTIVE'),
     (6, 'INTERNAL', 'STALL_STAFF', NULL, 'stall_demo', '$2a$10$r19onC2/LLSVXWnMvjtqZOZQy32zldnMKCEl1R4D14diklBd/v0L6', 0, '一食堂家常菜窗员工', 1, 1, 'ACTIVE'),
@@ -80,13 +82,14 @@ INSERT INTO price_history (id, stall_dish_id, old_price_cents, new_price_cents, 
     (1, 1, 1100, 1200, 6, NOW() - INTERVAL 2 DAY),
     (2, 2, 1700, 1800, 6, NOW() - INTERVAL 1 DAY);
 
--- 5. 评价与问题工单：review 2 同步建单，用于演示受理、回复与督办
+-- 5. 评价与问题工单：review 1 归属周同学，为 student_demo 保留档口 1 番茄炒蛋的首评演示组合；
+--    review 2 由林同学提交并同步建单，用于演示受理、回复与督办
 INSERT INTO review (
     id, student_id, stall_dish_id, dish_archive_id, review_date,
     taste_score, price_score, portion_score, supply_score, hygiene_score,
     content, problem_types, is_edited, visibility_status
 ) VALUES
-    (1, 1, 1, 1, CURDATE(), 5, 4, 5, 4, 5, '口味不错，出餐很快', JSON_ARRAY(), 0, 'VISIBLE'),
+    (1, 3, 1, 1, CURDATE(), 5, 4, 5, 4, 5, '口味不错，出餐很快', JSON_ARRAY(), 0, 'VISIBLE'),
     (2, 2, 1, 1, CURDATE(), 3, 3, 2, 4, 4, '分量偏少，价格略高',
         JSON_ARRAY('PORTION_LESS', 'PRICE_ABNORMAL'), 0, 'VISIBLE');
 
