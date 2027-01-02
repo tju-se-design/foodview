@@ -35,6 +35,7 @@
         {{ showPwdPanel ? "收起修改密码" : "修改内部密码" }}
       </button>
       <button class="nav-btn" @click="goPage('/pages/account/notifications')">站内通知</button>
+      <button class="nav-btn" @click="goPage('/pages/co-creation/proposals')">新品建议</button>
       <button
         v-if="authStore.role === 'OPERATOR'"
         class="nav-btn"

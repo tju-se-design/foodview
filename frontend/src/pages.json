@@ -6,6 +6,7 @@
         "navigationBarTitleText": "食见"
       }
     },
+    { "path": "pages/co-creation/proposals", "style": { "navigationBarTitleText": "新品建议" } },
     {
       "path": "pages/account/login",
       "style": {
