@@ -21,3 +21,14 @@ export function parsePrice(value: string, minimum = 1) {
   const cents = Number(yuan) * 100 + Number(fraction.padEnd(2, "0"));
   return cents >= minimum && cents <= 2147483647 ? cents : null;
 }
+
+// 试供状态由到期任务收尾，页面在任务执行前也要按上海时间判断区间。
+export function supplyLabel(dish: Dish, time = Date.now()) {
+  if (dish.supplyStatus === "TRIAL_LIMITED" && dish.limitedStartAt && dish.limitedEndAt) {
+    const start = Date.parse(dish.limitedStartAt.replace(" ", "T") + "+08:00");
+    const end = Date.parse(dish.limitedEndAt.replace(" ", "T") + "+08:00");
+    if (time < start) return "试供未开始";
+    if (time >= end) return "试供已结束";
+  }
+  return supplyLabels[dish.supplyStatus];
+}

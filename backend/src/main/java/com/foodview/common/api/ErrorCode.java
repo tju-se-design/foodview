@@ -38,7 +38,10 @@ public enum ErrorCode {
     // 4xxx 菜单共创域（P4）
     WANT_VOTE_ALREADY_EXISTS(4001, HttpStatus.CONFLICT, "已投过该菜品的想尝票"),
     PROPOSAL_NOT_APPROVED(4002, HttpStatus.CONFLICT, "新品建议尚未通过审核"),
-    TRIAL_DURATION_INVALID(4003, HttpStatus.BAD_REQUEST, "试供时长须在 24 至 336 小时之间（含上下限）");
+    TRIAL_DURATION_INVALID(4003, HttpStatus.BAD_REQUEST, "试供时长须在 24 至 336 小时之间（含上下限）"),
+    TRIAL_ALREADY_IN_PROGRESS(4004, HttpStatus.CONFLICT, "该档口菜品已有试供"),
+    TRIAL_FEEDBACK_DUPLICATE(4005, HttpStatus.CONFLICT, "本次试供已反馈"),
+    TRIAL_STATE_INVALID(4006, HttpStatus.CONFLICT, "当前不在可操作的试供期内");
 
     private final int code;
     private final HttpStatus httpStatus;

@@ -28,6 +28,12 @@
   ],
   "subPackages": [
     {
+      "root": "pages/trials",
+      "pages": [
+        { "path": "index", "style": { "navigationBarTitleText": "菜品试供" } }
+      ]
+    },
+    {
       "root": "pages/visitor",
       "pages": [
         { "path": "canteens", "style": { "navigationBarTitleText": "食堂概况" } }

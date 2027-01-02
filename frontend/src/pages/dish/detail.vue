@@ -10,7 +10,7 @@
       <view class="fv-card">
         <view class="fv-row">
           <text class="fv-price">{{ priceLabel(dish.priceCents) }}</text>
-          <text class="fv-label">{{ supplyLabels[dish.supplyStatus] }}</text>
+          <text class="fv-label">{{ supplyLabel(dish) }}</text>
         </view>
         <text class="fv-muted">{{ dish.canteenName }} · {{ dish.stallName }}</text>
         <text v-if="dish.floorLocation" class="fv-muted">{{ dish.floorLocation }}</text>
@@ -27,6 +27,10 @@
         <button class="fv-action" @click="openCanteen">查看食堂</button>
       </view>
       <FvCard>
+        <navigator v-if="auth.role === 'STUDENT' && dish.supplyStatus === 'TRIAL_LIMITED'"
+          class="fv-action" :url="'/pages/trials/index?id=' + dish.stallDishId">
+          查看试供与提交反馈
+        </navigator>
         <FvWantVote :archive-id="dish.dishArchiveId" />
       </FvCard>
       <text class="fv-section-title">本档口公开评价</text>
@@ -57,7 +61,7 @@ import { useAuthStore } from "@/stores/auth";
 import FvCard from "@/components/FvCard.vue";
 import FvWantVote from "@/components/FvWantVote.vue";
 import FvRatingSummary from "./components/FvRatingSummary.vue";
-import { priceLabel, supplyLabels } from "@/utils/catalog";
+import { priceLabel, supplyLabel } from "@/utils/catalog";
 
 const auth = useAuthStore();
 const dish = ref<Dish>();

@@ -11,7 +11,7 @@
       <view class="fv-card">
         <text class="fv-section-title">{{ dish.dishName }}</text>
         <text class="fv-muted">{{ dish.canteenName }} · {{ dish.stallName }}</text>
-        <text class="fv-muted">{{ priceLabel(dish.priceCents) }} · {{ supplyLabels[dish.supplyStatus] }}</text>
+        <text class="fv-muted">{{ priceLabel(dish.priceCents) }} · {{ supplyLabel(dish) }}</text>
         <text class="fv-muted">同一档口菜品每天可评价一次。问题反馈将提交给以上档口。</text>
       </view>
       <view v-if="!auth.isLoggedIn" class="fv-card">
@@ -68,7 +68,7 @@ import { getDish, type Dish } from "@/api/dish";
 import { problemOptions, submitReview, type CreatedReview, type ProblemType } from "@/api/feedback";
 import { ApiError } from "@/request";
 import { useAuthStore } from "@/stores/auth";
-import { priceLabel, supplyLabels } from "@/utils/catalog";
+import { priceLabel, supplyLabel } from "@/utils/catalog";
 
 const auth = useAuthStore();
 const dimensions = [
