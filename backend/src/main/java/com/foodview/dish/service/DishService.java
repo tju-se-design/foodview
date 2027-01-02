@@ -18,6 +18,7 @@ import com.foodview.shop.service.ShopService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
@@ -221,6 +222,54 @@ public class DishService {
         if (TRIAL_LIMITED.equals(dish.getSupplyStatus())) {
             throw new BizException(ErrorCode.CONFLICT, "请通过试供流程变更供应状态");
         }
+    }
+
+    public Long trialCanteen(Long id) {
+        return shops.requireStall(requireStoredDish(id).getStallId()).canteenId();
+    }
+
+    // 由试供事务调用，返回锁定后的档案 ID，避免信任客户端传入的归属。
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Long startTrialSupply(Long id, Long canteenId, LocalDateTime start, LocalDateTime end) {
+        var stall = shops.requireStall(requireStoredDish(id).getStallId());
+        if (!stall.canteenId().equals(canteenId)) {
+            throw new BizException(ErrorCode.DATA_SCOPE_FORBIDDEN);
+        }
+        shops.lockActiveStall(canteenId, stall.id());
+        var dish = lockDish(id);
+        if (!stall.id().equals(dish.getStallId())) {
+            throw new BizException(ErrorCode.CONFLICT);
+        }
+        if (TRIAL_LIMITED.equals(dish.getSupplyStatus())) {
+            throw new BizException(ErrorCode.TRIAL_ALREADY_IN_PROGRESS);
+        }
+        var archive = archives.selectById(dish.getDishArchiveId());
+        if (archive == null || !"ACTIVE".equals(archive.getStatus())) {
+            throw new BizException(ErrorCode.DISH_NOT_FOUND);
+        }
+        if (!end.isAfter(LocalDateTime.now(clock))) {
+            throw new BizException(ErrorCode.TRIAL_STATE_INVALID);
+        }
+        writeState(dish, LISTED, TRIAL_LIMITED, start, end);
+        shops.refreshPriceRange(canteenId);
+        return dish.getDishArchiveId();
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void finishTrialOffShelf(Long id, LocalDateTime start, LocalDateTime end) {
+        // 停用档口仍须清理到期试供，不经普通在售校验。
+        var canteenId = trialCanteen(id);
+        shops.lockCanteen(canteenId);
+        var dish = lockDish(id);
+        if (OFF_SHELF.equals(dish.getListingStatus())) {
+            return;
+        }
+        if (!TRIAL_LIMITED.equals(dish.getSupplyStatus()) || !start.equals(dish.getLimitedStartAt())
+                || !end.equals(dish.getLimitedEndAt())) {
+            throw new BizException(ErrorCode.CONFLICT, "试供时间窗已变更");
+        }
+        writeState(dish, OFF_SHELF, OFF_SHELF, null, null);
+        shops.refreshPriceRange(canteenId);
     }
 
     private void writeState(StallDishEntity dish, String listingStatus, String supplyStatus,

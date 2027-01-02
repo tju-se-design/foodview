@@ -33,7 +33,7 @@
         <text class="fv-label">{{ dish.dishName }}</text>
         <text class="fv-price">{{ priceLabel(dish.priceCents) }}</text>
       </view>
-      <text class="fv-muted">{{ dish.canteenName }} · {{ dish.stallName }} · {{ supplyLabels[dish.supplyStatus] }}</text>
+      <text class="fv-muted">{{ dish.canteenName }} · {{ dish.stallName }} · {{ supplyLabel(dish) }}</text>
       <text v-if="dish.floorLocation" class="fv-muted">{{ dish.floorLocation }}</text>
       <FvRatingSummary v-if="dish.avgScores" title="菜品档案评分" :scores="dish.avgScores" />
       <button class="fv-action" @click="openDish(dish.stallDishId)">查看这份菜品</button>
@@ -46,7 +46,7 @@
 import { ref } from "vue";
 import { onHide, onLoad, onShow, onUnload } from "@dcloudio/uni-app";
 import { getDish, searchDishes, type Dish, type DishScores, type DishSearch } from "@/api/dish";
-import { parsePrice, priceLabel, supplyLabels } from "@/utils/catalog";
+import { parsePrice, priceLabel, supplyLabel } from "@/utils/catalog";
 import FvRatingSummary from "./components/FvRatingSummary.vue";
 
 const keyword = ref("");

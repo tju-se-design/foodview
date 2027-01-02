@@ -70,7 +70,10 @@
             <text class="fv-label">{{ dish.dishName }}</text>
             <text class="fv-price">{{ priceLabel(dish.priceCents) }}</text>
           </view>
-          <text class="fv-muted">{{ supplyLabels[dish.supplyStatus] }}</text>
+          <text class="fv-muted">{{ supplyLabel(dish) }}</text>
+          <button v-if="isAdmin" class="fv-action" :disabled="busy" @click="openTrial(dish)">
+            {{ dish.supplyStatus === "TRIAL_LIMITED" ? "管理试供" : "发起试供" }}
+          </button>
           <button v-if="isAdmin" class="fv-action" :disabled="busy || dish.supplyStatus === 'TRIAL_LIMITED'"
             @click="toggleListing(dish)">
             {{ dish.listingStatus === "LISTED" ? "下架" : "重新上架" }}
@@ -114,6 +117,7 @@
 </template>
 
 <script setup lang="ts">
+import { onShow } from "@dcloudio/uni-app";
 import { computed, reactive, ref, watch } from "vue";
 import {
   createDish, findArchives, listManagedDishes, updateListing, updatePrice, updateSupply,
@@ -121,7 +125,7 @@ import {
 } from "@/api/dish";
 import { createStall, listManagedStalls, updateStall, type Stall, type StallForm } from "@/api/shop";
 import { useAuthStore } from "@/stores/auth";
-import { parsePrice, priceLabel, supplyLabels } from "@/utils/catalog";
+import { parsePrice, priceLabel, supplyLabel, supplyLabels } from "@/utils/catalog";
 
 const auth = useAuthStore();
 const account = computed(() => auth.account);
@@ -231,6 +235,21 @@ function resetNewDish() {
   Object.assign(newDish, { name: "", category: "", description: "", price: "" });
   clearArchives();
 }
+
+let returningFromTrial = false;
+function openTrial(dish: Dish) {
+  uni.navigateTo({
+    url: "/pages/trials/index?id=" + dish.stallDishId + "&name=" + encodeURIComponent(dish.dishName),
+    success: () => { returningFromTrial = true; },
+  });
+}
+
+onShow(() => {
+  if (returningFromTrial) {
+    returningFromTrial = false;
+    void run((token) => refreshDishes(stallId.value, token));
+  }
+});
 
 function loadWorkspace() {
   return run(async (token) => {
